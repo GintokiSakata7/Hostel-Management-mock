@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Calendar, IndianRupee, BedDouble, Layers3, Search, Plus, Printer, Banknote, Smartphone, CheckCircle2, Phone, GraduationCap, User, XCircle, Home, Trash2, UserX, ArrowRightLeft, ChevronDown, ChevronRight, Check, ArrowRight, X, Clock } from 'lucide-react';
+import { Calendar, IndianRupee, BedDouble, Layers3, Search, Plus, Printer, Banknote, Smartphone, CheckCircle2, Phone, GraduationCap, User, XCircle, Home, UserX, ArrowRightLeft, ChevronDown, ChevronRight, Check, ArrowRight, X, Clock } from 'lucide-react';
 import Modal from '../components/Modal';
+import EditBuildingModal from '../components/EditBuildingModal';
 import { useToast } from '../components/ToastContext';
 import { PrintReceiptModal } from './Fees';
 
@@ -41,24 +42,16 @@ function BedRow({
   const isNotEnrolled = bed.feeStatus === 'Not Enrolled';
 
   const dotColor = !isOccupied
-    ? 'rgba(255,255,255,0.2)'
+    ? 'var(--border-light)'
     : isPaid
-    ? '#22c55e'
+    ? 'var(--success)'
     : isUpcoming
     ? '#38bdf8'
     : isNotEnrolled
-    ? 'rgba(255,255,255,0.25)'
-    : '#eab308';
+    ? 'var(--text-muted)'
+    : 'var(--warning)';
 
-  const rowBg = !isOccupied
-    ? 'transparent'
-    : isPaid
-    ? 'rgba(34,197,94,0.04)'
-    : isUpcoming
-    ? 'rgba(56,189,248,0.04)'
-    : isNotEnrolled
-    ? 'transparent'
-    : 'rgba(234,179,8,0.04)';
+  const rowBg = 'transparent';
 
   return (
     <div
@@ -74,13 +67,13 @@ function BedRow({
     >
 
       {/* Status dot */}
-      <div style={{ width: 7, height: 7, borderRadius: '50%', background: dotColor, boxShadow: isOccupied ? `0 0 6px ${dotColor}` : 'none', flexShrink: 0 }} />
+      <div style={{ width: 7, height: 7, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
 
       {/* Bed number */}
       <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', minWidth: 16, flexShrink: 0 }}>{bed.bedIndex}</span>
 
       {/* Student name or vacant */}
-      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.82rem', fontWeight: isOccupied ? 600 : 400, color: isOccupied ? 'var(--text-main)' : 'rgba(255,255,255,0.2)' }}>
+      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.82rem', fontWeight: isOccupied ? 600 : 400, color: isOccupied ? 'var(--text-main)' : 'var(--text-muted)', opacity: isOccupied ? 1 : 0.45 }}>
         {isOccupied ? bed.student : '—'}
       </div>
 
@@ -89,19 +82,25 @@ function BedRow({
         {isOccupied ? (
           <>
             {isPaid ? (
-              <>
-                <button onClick={onPrint}
-                  style={{ padding: '3px 7px', fontSize: '0.62rem', borderRadius: 5, background: 'rgba(255,255,255,0.05)', color: 'var(--text-muted)', border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px', transition: 'all 0.15s' }}
-                  onMouseOver={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.12)'; e.currentTarget.style.color = '#fff'; }}
-                  onMouseOut={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; e.currentTarget.style.color = 'var(--text-muted)'; }}>
-                  <Printer size={9} /> Receipt
-                </button>
-                <button onClick={onUnpay} title="Undo Fee Payment" className="icon-btn-micro danger">
-                  <XCircle size={10} />
-                </button>
-              </>
+              bed.studentObj?.feeRecord ? (
+                <>
+                  <button onClick={onPrint}
+                    style={{ padding: '3px 7px', fontSize: '0.62rem', borderRadius: 5, background: 'var(--surface-3)', color: 'var(--text-muted)', border: '1px solid var(--border-dim)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px', transition: 'all 0.15s' }}
+                    onMouseOver={e => { e.currentTarget.style.borderColor = 'var(--border-light)'; e.currentTarget.style.color = 'var(--text-main)'; }}
+                    onMouseOut={e => { e.currentTarget.style.borderColor = 'var(--border-dim)'; e.currentTarget.style.color = 'var(--text-muted)'; }}>
+                    <Printer size={9} /> Receipt
+                  </button>
+                  <button onClick={onUnpay} title="Undo Fee Payment" className="icon-btn-micro danger">
+                    <XCircle size={10} />
+                  </button>
+                </>
+              ) : (
+                <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--success)', padding: '2px 7px', background: 'rgba(52,211,153,0.1)', borderRadius: 5, whiteSpace: 'nowrap' }}>
+                  {bed.paidViaAdvance ? 'Advance' : 'Settled'}
+                </span>
+              )
             ) : isNotEnrolled ? (
-              <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', padding: '2px 6px', background: 'rgba(255,255,255,0.04)', borderRadius: 4, whiteSpace: 'nowrap' }}>
+              <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', padding: '2px 6px', background: 'var(--surface-3)', borderRadius: 4, whiteSpace: 'nowrap' }}>
                 Joined later
               </span>
             ) : isUpcoming ? (
@@ -459,6 +458,7 @@ function QuickPayModal({ bed, selectedMonth, onClose, onSuccess }: { bed: any; s
     ? Number(bed.totalPendingAmount)
     : (bed.studentObj?.totalPendingAmount !== undefined ? Number(bed.studentObj.totalPendingAmount) : monthlyFee);
   const initialAmount = totalPending > 0 ? totalPending : (Number(bed.amountDue || bed.studentObj?.amountDue) || monthlyFee);
+  const heldAdvance = Number(bed.securityDeposit ?? bed.studentObj?.securityDeposit ?? 0);
 
   const [form, setForm] = useState({ amount: initialAmount, method: 'Cash', upiProvider: 'PhonePe', transactionRef: '', date: new Date().toISOString().split('T')[0] });
   const [saving, setSaving] = useState(false);
@@ -471,7 +471,12 @@ function QuickPayModal({ bed, selectedMonth, onClose, onSuccess }: { bed: any; s
   }, [bed, monthlyFee]);
 
   const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault(); setSaving(true);
+    e.preventDefault();
+    if (form.method === 'Advance' && Number(form.amount) > heldAdvance) {
+      showToast(`Amount ₹${Number(form.amount).toLocaleString('en-IN')} exceeds Advance Held (₹${heldAdvance.toLocaleString('en-IN')})`, 'error');
+      return;
+    }
+    setSaving(true);
     try {
       const studentId = bed.studentObj?.dbId || bed.studentDbId;
       if (!studentId) { showToast('Student not found', 'error'); return; }
@@ -579,14 +584,25 @@ function QuickPayModal({ bed, selectedMonth, onClose, onSuccess }: { bed: any; s
         <div className="form-group"><label>Amount (₹)</label>
           <input type="number" required className="custom-input" value={form.amount} onChange={e => setForm({ ...form, amount: Number(e.target.value) })} /></div>
         <div className="form-group"><label>Payment Method</label>
-          <div style={{ display: 'flex', gap: '1rem' }}>
-            {['Cash', 'UPI'].map(m => (
-              <button key={m} type="button" onClick={() => setForm({ ...form, method: m })}
-                style={{ flex: 1, padding: '10px', borderRadius: 10, border: '2px solid', borderColor: form.method === m ? 'var(--primary)' : 'var(--border-dim)', background: form.method === m ? 'rgba(249,115,22,0.1)' : 'transparent', color: form.method === m ? 'var(--primary)' : 'var(--text-muted)', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
-                {m === 'Cash' ? <><Banknote size={16} /> Cash</> : <><Smartphone size={16} /> UPI</>}
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+            {(['Cash', 'UPI', ...(heldAdvance > 0 ? ['Advance'] : [])] as string[]).map(m => (
+              <button key={m} type="button" onClick={() => {
+                if (m === 'Advance') {
+                  setForm(prev => ({ ...prev, method: 'Advance', amount: Math.min(Number(prev.amount) || initialAmount, heldAdvance) }));
+                } else {
+                  setForm(prev => ({ ...prev, method: m }));
+                }
+              }}
+                style={{ flex: 1, minWidth: 96, padding: '10px', borderRadius: 10, border: '2px solid', borderColor: form.method === m ? (m === 'Advance' ? 'var(--success)' : 'var(--primary)') : 'var(--border-dim)', background: form.method === m ? (m === 'Advance' ? 'var(--success)' : 'var(--primary)') : 'transparent', color: form.method === m ? '#ffffff' : 'var(--text-muted)', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '0.84rem' }}>
+                {m === 'Cash' ? <><Banknote size={16} /> Cash</> : m === 'UPI' ? <><Smartphone size={16} /> UPI</> : <>🏦 Advance (₹{heldAdvance.toLocaleString('en-IN')})</>}
               </button>
             ))}
           </div>
+          {form.method === 'Advance' && heldAdvance > 0 && (
+            <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 8, background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.28)', fontSize: '0.76rem', color: 'var(--success)', fontWeight: 600 }}>
+              Adjusts ₹{Math.min(Number(form.amount) || 0, heldAdvance).toLocaleString('en-IN')} from Advance Held · Remaining Advance: ₹{Math.max(0, heldAdvance - (Number(form.amount) || 0)).toLocaleString('en-IN')}
+            </div>
+          )}
         </div>
         {form.method === 'UPI' && (<>
           <div className="form-group"><label>UPI Provider</label>
@@ -726,7 +742,7 @@ function AllocateModal({ bed, onClose, onSuccess }: { bed: any; onClose: () => v
                 zIndex: 100,
                 marginTop: isMobile ? 8 : 4,
                 marginBottom: isMobile ? 8 : 0,
-                background: 'var(--modal-bg, #141721)',
+                background: 'var(--modal-bg)',
                 backdropFilter: 'blur(12px)',
                 border: '1px solid var(--border-light)',
                 borderRadius: 12,
@@ -797,525 +813,6 @@ function AllocateModal({ bed, onClose, onSuccess }: { bed: any; onClose: () => v
 }
 
 
-
-function EditBuildingModal({
-  building,
-  rooms,
-  onClose,
-  onSuccess
-}: {
-  building: any;
-  rooms: any[];
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
-  const { showToast, confirmAction } = useToast();
-  const [buildingName, setBuildingName] = useState(building ? building.name : '');
-  const [saving, setSaving] = useState(false);
-  const [isRenaming, setIsRenaming] = useState(false);
-
-  // Track locally-added floors (before any rooms exist on them)
-  const [localNewFloors, setLocalNewFloors] = useState<string[]>([]);
-
-  // Derive floors from rooms + any locally-added empty floors, always synced
-  const existingFloors = Array.from(new Set(rooms.map(r => r.floor))).sort();
-  const floorsList = Array.from(new Set([...existingFloors, ...localNewFloors])).sort();
-  
-  // Default active floor to the first one that actually exists
-  const [activeTabFloor, setActiveTabFloor] = useState<string>(
-    existingFloors.length > 0 ? existingFloors[0] : '1'
-  );
-
-  // New room state
-  const [newRoomNumber, setNewRoomNumber] = useState('');
-  const [newRoomCapacity, setNewRoomCapacity] = useState(4);
-  const [addingRoom, setAddingRoom] = useState(false);
-
-  // If active floor no longer exists (all rooms deleted from it), switch to first available
-  useEffect(() => {
-    if (floorsList.length > 0 && !floorsList.includes(activeTabFloor)) {
-      setActiveTabFloor(floorsList[0]);
-    }
-    // Clean up localNewFloors that now have real rooms
-    if (existingFloors.length > 0) {
-      setLocalNewFloors(prev => prev.filter(f => !existingFloors.includes(f)));
-    }
-  }, [rooms]);
-
-  const handleRenameBuilding = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!building || !buildingName.trim()) return;
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/buildings/${building.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: buildingName.trim() })
-      });
-      if (res.ok) {
-        showToast('Building name updated!', 'success');
-        setIsRenaming(false);
-        onSuccess();
-      } else {
-        const err = await res.json();
-        showToast(err.error || 'Failed to rename building', 'error');
-      }
-    } catch (e: any) {
-      showToast('Error: ' + e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleAddFloor = () => {
-    const allFloors = [...floorsList];
-    const maxFloor = allFloors.reduce((max, f) => {
-      const n = parseInt(f);
-      return !isNaN(n) && n > max ? n : max;
-    }, 0);
-    const newFloorLabel = String(maxFloor + 1);
-    if (!floorsList.includes(newFloorLabel)) {
-      setLocalNewFloors(prev => [...prev, newFloorLabel]);
-      setActiveTabFloor(newFloorLabel);
-      showToast(`Floor ${newFloorLabel} added! Add rooms below.`, 'info');
-    }
-  };
-
-  const handleAddRoom = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newRoomNumber.trim()) {
-      showToast('Please enter a room number', 'error');
-      return;
-    }
-    setAddingRoom(true);
-    try {
-      const res = await fetch('/api/rooms', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          buildingId: building.id,
-          floor: activeTabFloor,
-          roomNumber: newRoomNumber.trim(),
-          capacity: newRoomCapacity
-        })
-      });
-      if (res.ok) {
-        showToast(`Room ${newRoomNumber} added to Floor ${activeTabFloor}!`, 'success');
-        setNewRoomNumber('');
-        onSuccess();
-      } else {
-        const err = await res.json();
-        showToast(err.error || 'Failed to add room', 'error');
-      }
-    } catch (e: any) {
-      showToast('Error: ' + e.message, 'error');
-    } finally {
-      setAddingRoom(false);
-    }
-  };
-
-  const handleUpdateRoomCapacity = async (room: any, newCap: number) => {
-    try {
-      const res = await fetch(`/api/rooms/${room.dbId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ capacity: newCap })
-      });
-      if (res.ok) {
-        showToast(`Room ${room.id} → ${newCap} beds`, 'success');
-        onSuccess();
-      } else {
-        const err = await res.json();
-        showToast(err.error || 'Failed to update capacity', 'error');
-      }
-    } catch (e: any) {
-      showToast('Error: ' + e.message, 'error');
-    }
-  };
-
-  const handleDeleteRoom = (room: any) => {
-    confirmAction({
-      title: 'Delete Room',
-      message: `Are you sure you want to delete Room ${room.id}? This will remove the room and all its beds.`,
-      confirmText: 'Delete Room',
-      variant: 'danger',
-      onConfirm: async () => {
-        try {
-          const res = await fetch(`/api/rooms/${room.dbId}`, { method: 'DELETE' });
-          if (res.ok) {
-            showToast(`Room ${room.id} deleted`, 'success');
-            onSuccess();
-          } else {
-            const err = await res.json();
-            showToast(err.error || 'Failed to delete room', 'error');
-          }
-        } catch (e: any) {
-          showToast('Error: ' + e.message, 'error');
-        }
-      }
-    });
-  };
-
-  const floorRooms = rooms.filter(r => r.floor === activeTabFloor);
-  const totalBeds = rooms.reduce((s, r) => s + r.capacity, 0);
-  const totalOccupied = rooms.reduce((s, r) => s + r.occupied, 0);
-  const floorBeds = floorRooms.reduce((s, r) => s + r.capacity, 0);
-  const floorOccupied = floorRooms.reduce((s, r) => s + r.occupied, 0);
-
-  return (
-    <div
-      className="edit-building-overlay"
-      onClick={onClose}
-    >
-      <div
-        className="edit-building-container"
-        onClick={e => e.stopPropagation()}
-      >
-        {/* ===== Header Bar ===== */}
-        <div className="edit-building-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-            <div style={{
-              width: 42, height: 42, borderRadius: 12,
-              background: 'linear-gradient(135deg, var(--primary), var(--accent))',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              boxShadow: '0 4px 16px rgba(249,115,22,0.4)'
-            }}>
-              <Home size={20} color="#fff" />
-            </div>
-            <div>
-              {isRenaming ? (
-                <form onSubmit={handleRenameBuilding} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                  <input
-                    autoFocus
-                    className="custom-input"
-                    value={buildingName}
-                    onChange={e => setBuildingName(e.target.value)}
-                    style={{ padding: '5px 10px', fontSize: '1rem', fontWeight: 700, width: 220 }}
-                  />
-                  <button type="submit" disabled={saving} style={{
-                    background: 'var(--primary)', border: 'none', color: '#fff',
-                    padding: '4px 12px', borderRadius: 8, fontWeight: 600, fontSize: '0.78rem', cursor: 'pointer'
-                  }}>
-                    {saving ? '…' : 'Save'}
-                  </button>
-                  <button type="button" onClick={() => { setIsRenaming(false); setBuildingName(building.name); }} style={{
-                    background: 'var(--border-dim)', border: '1px solid var(--border-light)',
-                    color: 'var(--text-muted)', padding: '4px 10px', borderRadius: 8, fontSize: '0.78rem', cursor: 'pointer'
-                  }}>
-                    Cancel
-                  </button>
-                </form>
-              ) : (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, letterSpacing: -0.5, color: 'var(--text-main)' }}>
-                    {building.name}
-                  </h2>
-                  <button type="button" onClick={() => setIsRenaming(true)} style={{
-                    background: 'var(--border-dim)', border: '1px solid var(--border-light)',
-                    color: 'var(--text-muted)', padding: '2px 8px', borderRadius: 6, fontSize: '0.68rem',
-                    fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s'
-                  }}
-                    onMouseOver={e => { e.currentTarget.style.color = 'var(--primary)'; e.currentTarget.style.borderColor = 'rgba(249,115,22,0.4)'; }}
-                    onMouseOut={e => { e.currentTarget.style.color = 'var(--text-muted)'; e.currentTarget.style.borderColor = 'var(--border-light)'; }}
-                  >
-                    ✎ Rename
-                  </button>
-                </div>
-              )}
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                Building Layout Configuration
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            {/* Building Stats Chips */}
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <div className="edit-building-stat-chip">
-                <Layers3 size={12} />
-                <span>{floorsList.length} Floor{floorsList.length > 1 ? 's' : ''}</span>
-              </div>
-              <div className="edit-building-stat-chip">
-                <Home size={12} />
-                <span>{rooms.length} Room{rooms.length !== 1 ? 's' : ''}</span>
-              </div>
-              <div className="edit-building-stat-chip">
-                <BedDouble size={12} />
-                <span>{totalOccupied}/{totalBeds} Beds</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="icon-btn-small"
-              style={{ width: 36, height: 36 }}
-            >
-              <XCircle size={18} />
-            </button>
-          </div>
-        </div>
-
-        {/* ===== Two-Panel Body ===== */}
-        <div className="edit-building-body">
-          {/* Left: Floor Navigation */}
-          <div className="edit-building-floors-nav">
-            <div style={{ padding: '16px 16px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1.5, color: 'var(--text-muted)' }}>
-                Floors
-              </span>
-              <button
-                type="button"
-                onClick={handleAddFloor}
-                style={{
-                  background: 'linear-gradient(135deg, rgba(249,115,22,0.2), rgba(245,158,11,0.15))',
-                  border: '1px solid rgba(249,115,22,0.35)', color: 'var(--primary)',
-                  borderRadius: 8, padding: '4px 10px', fontSize: '0.7rem', fontWeight: 700,
-                  cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: '4px'
-                }}
-                onMouseOver={e => e.currentTarget.style.background = 'rgba(249,115,22,0.3)'}
-                onMouseOut={e => e.currentTarget.style.background = 'linear-gradient(135deg, rgba(249,115,22,0.2), rgba(245,158,11,0.15))'}
-              >
-                <Plus size={12} /> Add
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '0 10px', flex: 1, overflowY: 'auto' }}>
-              {floorsList.map(f => {
-                const fRooms = rooms.filter(r => r.floor === f);
-                const fBeds = fRooms.reduce((s, r) => s + r.capacity, 0);
-                const fOcc = fRooms.reduce((s, r) => s + r.occupied, 0);
-                const isActive = activeTabFloor === f;
-                return (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setActiveTabFloor(f)}
-                    className={`edit-building-floor-tab ${isActive ? 'active' : ''}`}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <div style={{
-                        width: 32, height: 32, borderRadius: 10,
-                        background: isActive ? 'rgba(249,115,22,0.18)' : 'var(--border-dim)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        border: `1px solid ${isActive ? 'rgba(249,115,22,0.4)' : 'var(--border-light)'}`,
-                        transition: 'all 0.2s'
-                      }}>
-                        <Layers3 size={14} color={isActive ? 'var(--primary)' : 'var(--text-muted)'} />
-                      </div>
-                      <div style={{ textAlign: 'left' }}>
-                        <div style={{ fontWeight: 700, fontSize: '0.85rem', color: isActive ? 'var(--primary)' : 'var(--text-main)' }}>
-                          Floor {f}
-                        </div>
-                        <div style={{ fontSize: '0.68rem', color: isActive ? 'var(--primary)' : 'var(--text-muted)' }}>
-                          {fRooms.length} room{fRooms.length !== 1 ? 's' : ''} · {fOcc}/{fBeds} beds
-                        </div>
-                      </div>
-                    </div>
-                    {fOcc > 0 && (
-                      <div style={{
-                        width: 6, height: 6, borderRadius: '50%',
-                        background: fOcc === fBeds ? 'var(--danger)' : 'var(--success)',
-                        boxShadow: `0 0 8px ${fOcc === fBeds ? 'var(--danger)' : 'var(--success)'}`,
-                        flexShrink: 0
-                      }} />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Right: Room Management Panel */}
-          <div className="edit-building-rooms-panel">
-            {/* Floor Header */}
-            <div style={{
-              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-              padding: '18px 24px', borderBottom: '1px solid var(--border-light)',
-              background: 'var(--border-dim)'
-            }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, letterSpacing: -0.3, color: 'var(--text-main)' }}>
-                  Floor {activeTabFloor}
-                </h3>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                  {floorRooms.length} room{floorRooms.length !== 1 ? 's' : ''} · {floorOccupied}/{floorBeds} beds occupied
-                </div>
-              </div>
-              {floorBeds > 0 && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ width: 80, height: 5, borderRadius: 4, background: 'var(--border-light)', overflow: 'hidden' }}>
-                    <div style={{
-                      height: '100%', borderRadius: 4, transition: 'width 0.5s ease',
-                      width: `${Math.round((floorOccupied / floorBeds) * 100)}%`,
-                      background: floorOccupied === floorBeds ? 'var(--danger)' : floorOccupied > 0 ? 'var(--warning)' : 'var(--success)'
-                    }} />
-                  </div>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)' }}>
-                    {floorBeds > 0 ? Math.round((floorOccupied / floorBeds) * 100) : 0}%
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Rooms Grid */}
-            <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
-              {floorRooms.length === 0 ? (
-                <div style={{
-                  textAlign: 'center', padding: '3rem 2rem',
-                  color: 'var(--text-muted)', fontSize: '0.88rem'
-                }}>
-                  <div style={{
-                    width: 64, height: 64, borderRadius: 16, margin: '0 auto 16px',
-                    background: 'var(--border-dim)', border: '2px dashed var(--border-light)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center'
-                  }}>
-                    <Home size={24} color="var(--text-muted)" />
-                  </div>
-                  <div style={{ fontWeight: 600, marginBottom: 4, color: 'var(--text-main)' }}>No rooms on Floor {activeTabFloor}</div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Use the form below to add the first room.</div>
-                </div>
-              ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '12px' }}>
-                  {floorRooms.map((room, idx) => {
-                    const occPct = room.capacity > 0 ? Math.round((room.occupied / room.capacity) * 100) : 0;
-                    const roomColor = room.occupied === 0 ? 'var(--success)' : room.occupied >= room.capacity ? 'var(--danger)' : 'var(--warning)';
-                    return (
-                      <div
-                        key={room.dbId}
-                        className="edit-building-room-card"
-                        style={{ animationDelay: `${idx * 0.04}s` }}
-                      >
-                        {/* Room Header */}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                            <div style={{
-                              width: 36, height: 36, borderRadius: 10,
-                              background: `rgba(${room.occupied === 0 ? '34,197,94' : room.occupied >= room.capacity ? '239,68,68' : '234,179,8'},0.1)`,
-                              display: 'flex', alignItems: 'center', justifyContent: 'center',
-                              border: `1px solid ${roomColor}30`
-                            }}>
-                              <Home size={16} color={roomColor} />
-                            </div>
-                            <div>
-                              <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-main)' }}>
-                                Room {room.id}
-                              </div>
-                              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                                {room.occupied}/{room.capacity} occupied
-                              </div>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={room.occupied > 0}
-                            onClick={() => handleDeleteRoom(room)}
-                            title={room.occupied > 0 ? 'Cannot delete: beds occupied' : 'Delete Room'}
-                            className="icon-btn-small delete"
-                            style={{
-                              width: 28, height: 28,
-                              opacity: room.occupied > 0 ? 0.3 : 1,
-                              cursor: room.occupied > 0 ? 'not-allowed' : 'pointer'
-                            }}
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-
-                        {/* Occupancy Mini Bar */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                          <div style={{ flex: 1, height: 3, borderRadius: 3, background: 'var(--border-light)', overflow: 'hidden' }}>
-                            <div style={{
-                              height: '100%', borderRadius: 3, width: `${occPct}%`,
-                              background: roomColor, transition: 'width 0.4s ease'
-                            }} />
-                          </div>
-                          <span style={{ fontSize: '0.65rem', fontWeight: 700, color: roomColor }}>{occPct}%</span>
-                        </div>
-
-                        {/* Bed Capacity Controller */}
-                        <div style={{
-                          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                          background: 'var(--border-dim)', borderRadius: 10, padding: '6px 10px',
-                          border: '1px solid var(--border-light)'
-                        }}>
-                          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600 }}>Beds</span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                            <button
-                              type="button"
-                              disabled={room.capacity <= 1 || room.capacity <= room.occupied}
-                              onClick={() => handleUpdateRoomCapacity(room, room.capacity - 1)}
-                              className="edit-building-cap-btn"
-                              style={{ opacity: (room.capacity <= 1 || room.capacity <= room.occupied) ? 0.25 : 1 }}
-                            >
-                              −
-                            </button>
-                            <span style={{
-                              fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-main)',
-                              minWidth: 36, textAlign: 'center', display: 'inline-block'
-                            }}>
-                              {room.capacity}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={room.capacity >= 12}
-                              onClick={() => handleUpdateRoomCapacity(room, room.capacity + 1)}
-                              className="edit-building-cap-btn"
-                              style={{ opacity: room.capacity >= 12 ? 0.25 : 1 }}
-                            >
-                              +
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Add New Room Footer */}
-            <div className="edit-building-add-room-bar">
-              <form onSubmit={handleAddRoom} style={{ display: 'flex', gap: '10px', alignItems: 'center', width: '100%' }}>
-                <div style={{ flex: 2, position: 'relative' }}>
-                  <input
-                    required
-                    className="custom-input"
-                    value={newRoomNumber}
-                    onChange={e => setNewRoomNumber(e.target.value)}
-                    placeholder={`Room number (e.g. ${activeTabFloor}01)`}
-                    style={{ padding: '10px 14px', fontSize: '0.85rem', width: '100%' }}
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                  {[1, 2, 3, 4, 5, 6, 8].map(c => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setNewRoomCapacity(c)}
-                      className={`edit-building-cap-chip ${newRoomCapacity === c ? 'active' : ''}`}
-                    >
-                      {c}
-                    </button>
-                  ))}
-                  <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', alignSelf: 'center', marginLeft: 2 }}>beds</span>
-                </div>
-                <button
-                  type="submit"
-                  className="primary-btn"
-                  style={{ padding: '10px 18px', fontSize: '0.82rem', whiteSpace: 'nowrap', borderRadius: 10 }}
-                  disabled={addingRoom}
-                >
-                  {addingRoom ? 'Adding…' : '+ Add Room'}
-                </button>
-              </form>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function TransferBedModal({
   sourceBed,
@@ -1704,13 +1201,13 @@ export default function Rooms() {
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', width: isMobile ? '100%' : 'auto', justifyContent: isMobile ? 'space-between' : 'flex-end' }}>
           {/* Status Legends */}
           {[{ color: 'var(--success)', label: 'Paid' }, { color: 'var(--warning)', label: 'Due' }, { color: 'var(--text-muted)', label: 'Empty' }].map(({ color, label }) => (
-            <div key={label} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.74rem', color: 'var(--text-muted)', background: 'var(--border-dim)', padding: '4px 10px', borderRadius: 20, border: '1px solid var(--border-light)' }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, boxShadow: `0 0 6px ${color}`, display: 'inline-block' }} />{label}
+            <div key={label} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.74rem', color: 'var(--text-muted)', background: 'var(--surface-2)', padding: '4px 10px', borderRadius: 20, border: '1px solid var(--border-dim)' }}>
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: color, display: 'inline-block' }} />{label}
             </div>
           ))}
 
           {/* Month selector */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-dim)', borderRadius: 10, padding: '6px 12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'var(--surface-input)', border: '1px solid var(--border-light)', borderRadius: 10, padding: '6px 12px' }}>
             <Calendar size={14} color="var(--primary)" />
             <select style={{ background: 'transparent', border: 'none', color: 'var(--text-main)', fontSize: '0.82rem', cursor: 'pointer', fontWeight: 600 }}
               value={selectedMonth} onChange={e => setSelectedMonth(e.target.value)}>
