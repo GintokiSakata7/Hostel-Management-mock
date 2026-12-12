@@ -1,4 +1,5 @@
 import * as googleTTS from 'google-tts-api';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 export interface TeluguReminderInput {
   studentId: string;
@@ -34,7 +35,7 @@ export function buildWhatsAppLink(phone?: string | null, messageText?: string): 
 }
 
 /**
- * Builds both the readable Telugu reminder text and a clean spoken Telugu TTS script.
+ * Builds both the readable Telugu reminder text and a natural spoken Telugu TTS script.
  */
 export function buildTeluguReminderContent(input: TeluguReminderInput): TeluguReminderPayload {
   const hostel = (input.hostelName || 'VMR Hostel').trim();
@@ -66,9 +67,11 @@ export function buildTeluguReminderContent(input: TeluguReminderInput): TeluguRe
     hostel
   ].join('\n');
 
-  const roomSpoken = input.roomName && input.roomName !== 'Unallocated'
-    ? `, రూమ్ నంబర్ ${input.roomName}`
+  // Clean room & parenthetical suffixes for natural neural voice pronunciation
+  const cleanRoom = input.roomName && input.roomName !== 'Unallocated'
+    ? input.roomName.replace(/\s*\([^)]*\)/g, '').trim()
     : '';
+  const roomSpoken = cleanRoom ? `, రూమ్ నంబర్ ${cleanRoom}` : '';
   const durationSpoken = count > 1 ? `${count} నెలల ` : '';
   const parentSpoken = input.parentName?.trim() ? ` ${input.parentName.trim()} గారు` : '';
 
@@ -76,36 +79,64 @@ export function buildTeluguReminderContent(input: TeluguReminderInput): TeluguRe
     `నమస్కారం${parentSpoken}. ` +
     `ఇది ${hostel} నుండి ఫీజు రిమైండర్. ` +
     `${input.studentName}${roomSpoken}, ${durationSpoken}హాస్టల్ ఫీజు మొత్తం ${rawAmt} రూపాయలు పెండింగ్ లో ఉంది. ` +
-    `దయచేసి త్వరగా ఫీజు చెల్లించగలరు. ధన్యవాదాలు.`;
+    `దయచేసి వీలైనంత త్వరగా ఫీజు చెల్లించగలరు. ధన్యవాదాలు.`;
 
   return { teluguText, spokenTeluguScript };
 }
 
+async function synthesizeEdgeNeuralTelugu(spokenScript: string): Promise<Buffer> {
+  const tts = new MsEdgeTTS({ connectionTimeoutMs: 10000, synthesisTimeoutMs: 12000 });
+  try {
+    // te-IN-ShrutiNeural: natural Microsoft Neural Telugu voice (bilingual Telugu + Indian English)
+    await tts.setMetadata('te-IN-ShrutiNeural', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(spokenScript);
+    const chunks: Buffer[] = [];
+    for await (const chunk of audioStream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    const buf = Buffer.concat(chunks);
+    if (buf.length === 0) {
+      throw new Error('Edge Neural TTS returned empty audio stream');
+    }
+    return buf;
+  } finally {
+    try {
+      tts.close();
+    } catch {
+      // Ignore close errors
+    }
+  }
+}
+
 /**
- * Generates (and briefly caches) a Telugu MP3 voice note buffer using google-tts-api.
+ * Generates (and briefly caches) a Telugu MP3 voice note buffer using Edge Neural TTS (with google-tts fallback).
  */
 export async function generateTeluguVoiceNoteBuffer(
   spokenTeluguScript: string,
   cacheKey?: string
 ): Promise<Buffer> {
-  const key = cacheKey || spokenTeluguScript;
+  const key = `shruti:${cacheKey || spokenTeluguScript}`;
   const cached = voiceCache.get(key);
   if (cached && Date.now() - cached.createdAt < VOICE_CACHE_TTL_MS) {
     return cached.buffer;
   }
 
-  const audioResults = await googleTTS.getAllAudioBase64(spokenTeluguScript, {
-    lang: 'te',
-    slow: false,
-    timeout: 12000
-  });
-
-  if (!audioResults || audioResults.length === 0) {
-    throw new Error('Failed to generate Telugu TTS voice audio');
+  let combined: Buffer;
+  try {
+    combined = await synthesizeEdgeNeuralTelugu(spokenTeluguScript);
+  } catch (edgeErr: any) {
+    console.warn('[Telugu TTS]: Edge Neural TTS failed, falling back to google-tts-api:', edgeErr.message);
+    const audioResults = await googleTTS.getAllAudioBase64(spokenTeluguScript, {
+      lang: 'te',
+      slow: false,
+      timeout: 12000
+    });
+    if (!audioResults || audioResults.length === 0) {
+      throw new Error('Failed to generate Telugu TTS voice audio');
+    }
+    const buffers = audioResults.map(chunk => Buffer.from(chunk.base64, 'base64'));
+    combined = Buffer.concat(buffers);
   }
-
-  const buffers = audioResults.map(chunk => Buffer.from(chunk.base64, 'base64'));
-  const combined = Buffer.concat(buffers);
 
   if (voiceCache.size >= 50) {
     const oldestKey = voiceCache.keys().next().value;

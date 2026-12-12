@@ -2462,8 +2462,8 @@ app.get('/api/reminders/student/:studentId/voice', async (req, res) => {
 app.post('/api/reminders/student/:studentId', async (req, res) => {
   try {
     const studentId = String(req.params.studentId);
-    const { customText, recipientEmail, includeVoice } = req.body || {};
-    const result = await executeSingleStudentReminder(studentId, { customText, recipientEmail, includeVoice });
+    const { target, customText, recipientEmail, includeVoice } = req.body || {};
+    const result = await executeSingleStudentReminder(studentId, { target, customText, recipientEmail, includeVoice });
     if (!result.success) {
       const statusCode = result.message?.includes('not found') ? 404 : 502;
       return res.status(statusCode).json(result);
@@ -2476,11 +2476,11 @@ app.post('/api/reminders/student/:studentId', async (req, res) => {
 
 app.post('/api/reminders/send-individual', async (req, res) => {
   try {
-    const { studentId, customText, recipientEmail, includeVoice } = req.body || {};
+    const { studentId, target, customText, recipientEmail, includeVoice } = req.body || {};
     if (!studentId) {
       return res.status(400).json({ success: false, error: 'studentId is required' });
     }
-    const result = await executeSingleStudentReminder(studentId, { customText, recipientEmail, includeVoice });
+    const result = await executeSingleStudentReminder(studentId, { target, customText, recipientEmail, includeVoice });
     if (!result.success) {
       const statusCode = result.message?.includes('not found') ? 404 : 502;
       return res.status(statusCode).json(result);

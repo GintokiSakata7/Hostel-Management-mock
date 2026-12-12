@@ -307,7 +307,7 @@ export async function executeFeeReminderDispatch(): Promise<{
  */
 export async function executeSingleStudentReminder(
   studentId: string,
-  options?: { customText?: string; recipientEmail?: string; includeVoice?: boolean }
+  options?: { target?: 'parent' | 'student'; customText?: string; recipientEmail?: string; includeVoice?: boolean }
 ): Promise<{
   success: boolean;
   message: string;
@@ -325,12 +325,15 @@ export async function executeSingleStudentReminder(
   const settings = readSettings();
   const hostelName = settings.hostelName || 'VMR Hostel';
   const finalTeluguText = options?.customText?.trim() || p.teluguText;
-  const emailTo = options?.recipientEmail?.trim() || p.preferredEmail;
+  const target = options?.target;
+  const emailTo = options?.recipientEmail?.trim()
+    || (target === 'student' ? p.studentEmail : target === 'parent' ? p.parentEmail : p.preferredEmail);
 
   if (!emailTo) {
+    const targetLabel = target === 'parent' ? 'parent email' : target === 'student' ? 'student email' : 'parent or student email';
     return {
       success: false,
-      message: `No parent email or student email found for ${p.studentName}. Add an email or use the WhatsApp & Voice download options.`,
+      message: `No ${targetLabel} found for ${p.studentName}.`,
       result: {
         ...p,
         teluguText: finalTeluguText,
