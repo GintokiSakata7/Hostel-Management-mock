@@ -121,40 +121,59 @@ export default function ParentReminderModal({
     }
   };
 
-  const buildWhatsAppParentText = () => {
-    const cleanBase = teluguText.trim();
-    if (typeof window === 'undefined') return cleanBase;
-    const voiceLink = `${window.location.origin}/api/reminders/student/${encodeURIComponent(studentId)}/voice`;
-    if (cleanBase.includes(voiceLink)) return cleanBase;
-    return `${cleanBase}\n\n🎙️ వాయిస్ మెసేజ్ వినండి (Telugu Voice Note):\n${voiceLink}`;
-  };
-
   const waParentHref = (() => {
     if (!preview?.parentPhone) return null;
     const digits = String(preview.parentPhone).replace(/\D/g, '');
     if (digits.length < 10) return null;
     const normalized = digits.length === 10 ? `91${digits}` : digits;
-    return `https://wa.me/${normalized}?text=${encodeURIComponent(buildWhatsAppParentText())}`;
+    return `https://wa.me/${normalized}?text=${encodeURIComponent(teluguText.trim())}`;
   })();
 
-  const handleOpenWhatsAppParent = () => {
+  const handleOpenWhatsAppParent = async () => {
     if (!waParentHref) {
       showToast('Parent phone number is not set for this student', 'error');
       return;
     }
-    window.open(waParentHref, '_blank', 'noopener,noreferrer');
 
-    // Download the Telugu .mp3 voice note alongside opening WhatsApp so it can also be attached directly
+    const safeName = (preview?.studentName || 'Student').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const mp3FileName = `Fee_Reminder_Telugu_${safeName}.mp3`;
+
+    // Fetch authenticated MP3 audio blob so we can share the direct audio file (no public link needed)
     if (preview?.voiceUrl) {
-      const a = document.createElement('a');
-      a.href = preview.voiceUrl;
-      a.download = `Fee_Reminder_Telugu_${(preview.studentName || 'Student').replace(/[^a-zA-Z0-9_-]/g, '_')}.mp3`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      try {
+        const res = await fetch(preview.voiceUrl);
+        if (res.ok) {
+          const blob = await res.blob();
+          const audioFile = new File([blob], mp3FileName, { type: 'audio/mpeg' });
+          if (navigator.share && navigator.canShare?.({ files: [audioFile] })) {
+            await navigator.share({
+              title: `Fee Reminder - ${preview.studentName}`,
+              text: teluguText.trim(),
+              files: [audioFile]
+            });
+            showToast('Shared Telugu voice note & message!', 'success');
+            return;
+          }
+          // Desktop fallback: open WhatsApp chat with Telugu text + download .mp3 file for direct attach
+          window.open(waParentHref, '_blank', 'noopener,noreferrer');
+          const blobUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = blobUrl;
+          a.download = mp3FileName;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(blobUrl);
+          showToast('WhatsApp opened with Telugu text & .mp3 voice file downloaded to attach!', 'success');
+          return;
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      }
     }
 
-    showToast('WhatsApp opened with Telugu message & voice note!', 'success');
+    window.open(waParentHref, '_blank', 'noopener,noreferrer');
+    showToast('WhatsApp opened with Telugu message!', 'success');
   };
 
   return (

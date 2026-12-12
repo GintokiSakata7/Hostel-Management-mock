@@ -11,6 +11,7 @@ import WorkspaceSelector from './components/WorkspaceSelector';
 import NotificationBell from './components/NotificationBell';
 import AdminLockScreen from './components/AdminLockScreen';
 import AdminSecurityModal from './components/AdminSecurityModal';
+import { clearAuthSession, hasAuthSession } from './utils/authSession';
 
 // Code-split pages for fast initial load
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -68,9 +69,16 @@ function App() {
     return localStorage.getItem('majin_theme') !== 'dark';
   });
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return localStorage.getItem('majin_admin_auth') === 'true' || sessionStorage.getItem('majin_admin_auth') === 'true';
-  });
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => hasAuthSession());
+
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      clearAuthSession();
+      setIsAuthenticated(false);
+    };
+    window.addEventListener('majin-auth-expired', handleAuthExpired);
+    return () => window.removeEventListener('majin-auth-expired', handleAuthExpired);
+  }, []);
 
   // Preload all route chunks right after authentication so sidebar navigation is instant (0ms)
   useEffect(() => {
@@ -172,10 +180,8 @@ function App() {
                     title="Lock Portal / Logout"
                     onClick={() => {
                       setMobileMenuOpen(false);
-                      sessionStorage.removeItem('majin_admin_auth');
-                      sessionStorage.removeItem('majin_admin_name');
-                      localStorage.removeItem('majin_admin_auth');
-                      localStorage.removeItem('majin_admin_name');
+                      fetch('/api/admin/logout', { method: 'POST' }).catch(() => {});
+                      clearAuthSession();
                       setIsAuthenticated(false);
                     }}
                   >
@@ -247,10 +253,8 @@ function App() {
                 isOpen={securityModalOpen}
                 onClose={() => setSecurityModalOpen(false)}
                 onLock={() => {
-                  sessionStorage.removeItem('majin_admin_auth');
-                  sessionStorage.removeItem('majin_admin_name');
-                  localStorage.removeItem('majin_admin_auth');
-                  localStorage.removeItem('majin_admin_name');
+                  fetch('/api/admin/logout', { method: 'POST' }).catch(() => {});
+                  clearAuthSession();
                   setIsAuthenticated(false);
                 }}
               />

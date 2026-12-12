@@ -4,9 +4,10 @@ import {
   Save, Download, FileText,
   User, MapPin, Calendar,
   Check, X, AlertCircle, Clock, Info,
-  HardDrive, Trash2, RefreshCw
+  HardDrive, Trash2, RefreshCw, Shield
 } from 'lucide-react';
 import Modal from '../components/Modal';
+import ChangePasswordForm from '../components/ChangePasswordForm';
 import { useToast } from '../components/ToastContext';
 import { useSettings } from '../components/SettingsContext';
 
@@ -23,6 +24,7 @@ const MONTHS = Array.from({ length: 24 }, (_, i) => {
 const TABS = [
   { id: 'profile', label: 'Hostel Profile', icon: Building2 },
   { id: 'fees', label: 'Fee Settings', icon: IndianRupee },
+  { id: 'security', label: 'Security', icon: Shield },
   { id: 'data', label: 'Data & Backup', icon: Database },
 ];
 
@@ -622,6 +624,16 @@ export default function SettingsPage() {
           <>
             {activeTab === 'profile' && <ProfileTab settings={settings} onSave={saveSettings} />}
             {activeTab === 'fees' && <FeeTab settings={settings} onSave={saveSettings} />}
+            {activeTab === 'security' && (
+              <SectionCard title="Admin Password & Email OTP Verification" icon={Shield}>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '1.15rem', lineHeight: 1.6 }}>
+                  Update your portal login password. A 6-digit verification OTP will be sent to your configured Hostel Email (or system admin email) before saving changes.
+                </p>
+                <div style={{ maxWidth: 520 }}>
+                  <ChangePasswordForm />
+                </div>
+              </SectionCard>
+            )}
             {activeTab === 'data' && <DataTab />}
           </>
         )}

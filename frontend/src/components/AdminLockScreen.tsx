@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Lock, Eye, EyeOff, ShieldCheck, KeyRound, AlertCircle, ArrowRight, Sun, Moon } from 'lucide-react';
 import { useSettings } from './SettingsContext';
+import { setAuthSession } from '../utils/authSession';
 
 interface AdminLockScreenProps {
   onUnlock: () => void;
@@ -18,17 +19,9 @@ export default function AdminLockScreen({ onUnlock, isLightMode, onToggleTheme }
 
   const hostelName = settings?.hostelName || 'Majin Hostel';
 
-  const handleSuccessfulAuth = (adminName = 'Admin') => {
-    sessionStorage.setItem('majin_admin_auth', 'true');
-    sessionStorage.setItem('majin_admin_name', adminName);
-    localStorage.setItem('majin_admin_auth', 'true');
-    localStorage.setItem('majin_admin_name', adminName);
+  const handleSuccessfulAuth = (token: string, adminName = 'Admin') => {
+    setAuthSession(token, adminName);
     onUnlock();
-  };
-
-  const handleQuickDevUnlock = () => {
-    setPassword('admin123');
-    handleSuccessfulAuth('Admin');
   };
 
   const handleUnlock = async (e?: React.FormEvent) => {
@@ -50,22 +43,13 @@ export default function AdminLockScreen({ onUnlock, isLightMode, onToggleTheme }
       });
 
       const data = await res.json();
-      if (res.ok && data.success) {
-        handleSuccessfulAuth(data.adminName || 'Admin');
+      if (res.ok && data.success && data.token) {
+        handleSuccessfulAuth(data.token, data.adminName || 'Admin');
       } else {
-        // Fallback for offline or default
-        if (password.trim() === 'admin123' || password.trim() === 'admin') {
-          handleSuccessfulAuth('Admin');
-          return;
-        }
         setError(data.error || 'Incorrect admin password. Please try again.');
         triggerShake();
       }
     } catch (err: any) {
-      if (password.trim() === 'admin123' || password.trim() === 'admin') {
-        handleSuccessfulAuth('Admin');
-        return;
-      }
       setError('Connection error: ' + err.message);
       triggerShake();
     } finally {
@@ -296,31 +280,6 @@ export default function AdminLockScreen({ onUnlock, isLightMode, onToggleTheme }
               </>
             )}
           </button>
-          <div style={{ display: 'flex', gap: '8px', marginTop: '0.25rem' }}>
-            <button
-              type="button"
-              onClick={handleQuickDevUnlock}
-              style={{
-                flex: 1,
-                padding: '9px 12px',
-                borderRadius: 10,
-                background: 'rgba(249, 115, 22, 0.1)',
-                border: '1px solid rgba(249, 115, 22, 0.28)',
-                color: 'var(--primary)',
-                fontSize: '0.8rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                transition: 'all 0.15s ease'
-              }}
-              title="Instantly unlocks portal using test PIN (admin123)"
-            >
-              <span>⚡ Quick Unlock (Dev Mode)</span>
-            </button>
-          </div>
         </form>
 
         <div style={{

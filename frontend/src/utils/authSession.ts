@@ -1,0 +1,76 @@
+const AUTH_TOKEN_KEY = 'majin_admin_token';
+const AUTH_FLAG_KEY = 'majin_admin_auth';
+const AUTH_NAME_KEY = 'majin_admin_name';
+
+export function getAuthToken(): string | null {
+  return sessionStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem(AUTH_TOKEN_KEY);
+}
+
+export function hasAuthSession(): boolean {
+  return Boolean(getAuthToken());
+}
+
+export function setAuthSession(token: string, adminName = 'Admin') {
+  sessionStorage.setItem(AUTH_TOKEN_KEY, token);
+  sessionStorage.setItem(AUTH_FLAG_KEY, 'true');
+  sessionStorage.setItem(AUTH_NAME_KEY, adminName);
+  localStorage.setItem(AUTH_TOKEN_KEY, token);
+  localStorage.setItem(AUTH_FLAG_KEY, 'true');
+  localStorage.setItem(AUTH_NAME_KEY, adminName);
+}
+
+export function clearAuthSession() {
+  sessionStorage.removeItem(AUTH_TOKEN_KEY);
+  sessionStorage.removeItem(AUTH_FLAG_KEY);
+  sessionStorage.removeItem(AUTH_NAME_KEY);
+  localStorage.removeItem(AUTH_TOKEN_KEY);
+  localStorage.removeItem(AUTH_FLAG_KEY);
+  localStorage.removeItem(AUTH_NAME_KEY);
+}
+
+let interceptorInstalled = false;
+
+/**
+ * Installs a global fetch wrapper that attaches the admin Bearer token and same-origin
+ * credentials to all /api/* requests, and notifies the app if a protected route returns 401.
+ */
+export function installAuthFetchInterceptor() {
+  if (interceptorInstalled || typeof window === 'undefined') return;
+  interceptorInstalled = true;
+
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const urlStr = typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+
+    const isApiRequest = urlStr.startsWith('/api/') || urlStr.includes('/api/');
+    if (!isApiRequest) {
+      return originalFetch(input, init);
+    }
+
+    const token = getAuthToken();
+    const headers = new Headers(
+      init?.headers || (input instanceof Request ? input.headers : undefined)
+    );
+    if (token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    const res = await originalFetch(input, {
+      ...init,
+      headers,
+      credentials: init?.credentials || 'same-origin'
+    });
+
+    const isLoginEndpoint = urlStr.includes('/api/admin/verify-password');
+    if (res.status === 401 && !isLoginEndpoint && hasAuthSession()) {
+      clearAuthSession();
+      window.dispatchEvent(new Event('majin-auth-expired'));
+    }
+
+    return res;
+  };
+}

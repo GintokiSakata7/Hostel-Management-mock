@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
+import { hasAuthSession } from '../utils/authSession';
 
 export interface AppSettings {
   hostelName?: string;
@@ -35,7 +36,8 @@ export const SettingsProvider = ({ children }: { children: ReactNode }) => {
 
   const refreshSettings = async () => {
     try {
-      const res = await fetch('/api/settings');
+      const endpoint = hasAuthSession() ? '/api/settings' : '/api/public/branding';
+      const res = await fetch(endpoint);
       if (res.ok) {
         setSettings(await res.json());
       }

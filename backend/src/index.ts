@@ -38,13 +38,50 @@ import {
   getS3BucketName,
   uploadBufferToS3
 } from './services/s3StorageService';
+import {
+  checkRateLimit,
+  createSessionToken,
+  extractTokenFromRequest,
+  hashPassword,
+  issuePasswordChangeOtp,
+  maskEmail,
+  SESSION_COOKIE_NAME,
+  verifyPassword,
+  verifyPasswordChangeOtp,
+  verifySessionToken
+} from './services/authService';
 
 const app = express();
-app.use(cors());
+app.set('trust proxy', 1);
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 const prisma = new PrismaClient();
+
+// Enforce admin authentication on all /api/* endpoints except explicit public gates
+const PUBLIC_API_ROUTES = new Set([
+  'GET:/health',
+  'GET:/public/branding',
+  'POST:/admin/verify-password',
+  'POST:/admin/logout'
+]);
+
+app.use('/api', (req, res, next) => {
+  if (req.method === 'OPTIONS') return next();
+  const routeKey = `${req.method.toUpperCase()}:${req.path}`;
+  if (PUBLIC_API_ROUTES.has(routeKey)) {
+    return next();
+  }
+  const token = extractTokenFromRequest(req);
+  const session = verifySessionToken(token);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Authentication required' });
+  }
+  (req as any).adminSession = session;
+  return next();
+});
+
 const financeRouter = createFinanceRouter(prisma);
 const invalidateFinanceCache = () => (financeRouter as any).invalidateCache?.();
 app.use('/api/finance', financeRouter);
@@ -394,9 +431,15 @@ const monthLabel = (m?: string | null) => {
 // Initial background load from DB
 initSettings(prisma).catch(e => console.error('[Startup] Failed to load settings from DB:', e));
 
+// Public minimal branding endpoint for pre-login gate (no sensitive settings exposed)
+app.get('/api/public/branding', (_req, res) => {
+  const settings = readSettings();
+  res.json({ hostelName: settings.hostelName || 'VMR Hostel' });
+});
+
 app.get('/api/settings', (req, res) => {
   const settings = readSettings();
-  // Never expose plaintext admin password in generic public settings endpoint
+  // Never expose plaintext or hashed admin password
   const safe = { ...settings };
   delete safe.adminPassword;
   res.json({ ...safe, hasAdminPassword: Boolean(settings.adminPassword) });
@@ -416,34 +459,121 @@ app.put('/api/settings', async (req, res) => {
   }
 });
 
-// Admin Password Verification
+function setSessionCookie(req: express.Request, res: express.Response, token: string) {
+  const isSecure = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${7 * 24 * 60 * 60}`
+  ];
+  if (isSecure) attrs.push('Secure');
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+// Admin Password Verification (issues signed HMAC session token + HttpOnly cookie)
 app.post('/api/admin/verify-password', (req, res) => {
-  const { password } = req.body;
+  const clientIp = req.ip || 'unknown';
+  if (!checkRateLimit(`login:${clientIp}`, 15, 15 * 60 * 1000)) {
+    return res.status(429).json({ success: false, error: 'Too many login attempts. Please wait 15 minutes and try again.' });
+  }
+  const { password } = req.body || {};
   const settings = readSettings();
   const currentPass = settings.adminPassword || 'admin123';
-  if (password === currentPass) {
-    return res.json({ success: true, adminName: settings.adminName || 'Admin' });
+  if (typeof password === 'string' && verifyPassword(password.trim(), currentPass)) {
+    const adminName = settings.adminName || 'Admin';
+    const token = createSessionToken(adminName);
+    setSessionCookie(req, res, token);
+    return res.json({ success: true, adminName, token });
   }
   return res.status(401).json({ success: false, error: 'Incorrect admin password' });
 });
 
-// Admin Password Change
+// Admin Logout
+app.post('/api/admin/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.json({ success: true });
+});
+
+// Send 6-digit Email OTP before changing admin password
+app.post('/api/admin/send-password-otp', async (req, res) => {
+  if (!checkRateLimit('otp:admin', 5, 15 * 60 * 1000)) {
+    return res.status(429).json({ success: false, error: 'Too many OTP requests. Please wait a few minutes.' });
+  }
+  const settings = readSettings();
+  const targetEmail = (settings.hostelEmail || process.env.EMAIL_ADDRESS || '').trim();
+  if (!targetEmail || !targetEmail.includes('@')) {
+    return res.status(400).json({
+      success: false,
+      error: 'No admin/hostel email configured. Set Hostel Email in Settings first.'
+    });
+  }
+
+  const { otp } = issuePasswordChangeOtp(targetEmail);
+  const hostel = settings.hostelName || 'VMR Hostel';
+  const subject = `${hostel} - Password Change Verification OTP (${otp})`;
+  const text = `Your 6-digit OTP to change the ${hostel} Admin password is: ${otp}\n\nThis OTP expires in 10 minutes. If you did not request this change, ignore this email and secure your portal.`;
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff; color: #1e293b;">
+      <div style="font-size: 12px; font-weight: 700; color: #f97316; text-transform: uppercase; letter-spacing: 1px;">${hostel} Security</div>
+      <h2 style="margin: 8px 0 12px;">Admin Password Change OTP</h2>
+      <p style="font-size: 14px; color: #475569; line-height: 1.5;">Use the verification code below to confirm changing your administrator password:</p>
+      <div style="margin: 20px 0; padding: 16px; text-align: center; background: #fff7ed; border: 1px dashed #fb923c; border-radius: 10px;">
+        <span style="font-size: 30px; font-weight: 800; letter-spacing: 6px; color: #ea580c;">${otp}</span>
+      </div>
+      <p style="font-size: 12px; color: #64748b;">Valid for 10 minutes. Do not share this code with anyone.</p>
+    </div>
+  `;
+
+  const emailRes = await sendEmail(targetEmail, subject, text, html);
+  if (!emailRes.success) {
+    return res.status(502).json({
+      success: false,
+      error: `Failed to send OTP email: ${emailRes.error || 'Email service error'}`
+    });
+  }
+
+  return res.json({
+    success: true,
+    maskedEmail: maskEmail(targetEmail),
+    expiresInMinutes: 10,
+    message: `6-digit OTP sent to ${maskEmail(targetEmail)}`
+  });
+});
+
+// Admin Password Change (requires Current Password + Confirm Password + valid Email OTP)
 app.post('/api/admin/change-password', async (req, res) => {
-  const { currentPassword, newPassword } = req.body;
+  const { currentPassword, newPassword, confirmPassword, otp } = req.body || {};
   const settings = readSettings();
   const currentPass = settings.adminPassword || 'admin123';
 
-  if (currentPassword !== currentPass) {
+  if (typeof currentPassword !== 'string' || !verifyPassword(currentPassword, currentPass)) {
     return res.status(400).json({ success: false, error: 'Current password does not match' });
   }
   if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 4) {
     return res.status(400).json({ success: false, error: 'New password must be at least 4 characters' });
   }
+  if (confirmPassword !== undefined && newPassword.trim() !== String(confirmPassword).trim()) {
+    return res.status(400).json({ success: false, error: 'New password and confirm password do not match' });
+  }
+
+  const otpCheck = verifyPasswordChangeOtp(otp);
+  if (!otpCheck.valid) {
+    return res.status(400).json({ success: false, error: otpCheck.error });
+  }
 
   try {
-    await saveSettings(prisma, { adminPassword: newPassword.trim() });
-    console.log('[Admin Auth]: Admin password was updated successfully in DB.');
-    return res.json({ success: true, message: 'Admin password updated successfully!' });
+    const hashedPassword = hashPassword(newPassword.trim());
+    await saveSettings(prisma, { adminPassword: hashedPassword });
+    const freshToken = createSessionToken(settings.adminName || 'Admin');
+    setSessionCookie(req, res, freshToken);
+    console.log('[Admin Auth]: Admin password updated (scrypt hashed) with Email OTP verification.');
+    return res.json({
+      success: true,
+      token: freshToken,
+      message: 'Admin password updated successfully!'
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: 'Failed to update admin password: ' + err.message });
   }
@@ -515,9 +645,12 @@ app.get('/api/fees/receipt/:feeId', async (req, res) => {
       });
     }
 
+    const safeReceiptNo = String(receiptNo).replace(/[^a-zA-Z0-9._-]/g, '_');
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="Receipt_${receiptNo}.pdf"`);
-    res.send(pdfBuffer);
+    res.setHeader('Content-Disposition', `inline; filename="Receipt_${safeReceiptNo}.pdf"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+    res.status(200).end(pdfBuffer);
   } catch (err: any) {
     console.error('Failed to retrieve PDF receipt:', err.message);
     res.status(500).json({ error: 'Failed to generate PDF receipt: ' + err.message });
@@ -2467,9 +2600,11 @@ app.get('/api/reminders/student/:studentId/voice', async (req, res) => {
     }
     const safeFileName = String(voice.fileName || 'Fee_Reminder_Telugu.mp3').replace(/[^a-zA-Z0-9._-]/g, '_');
     res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Length', String(voice.buffer.length));
+    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'none'; media-src 'self'");
     res.setHeader('Cache-Control', 'private, max-age=900');
     res.status(200).end(voice.buffer);
   } catch (err: any) {
