@@ -15,6 +15,7 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 import express from 'express';
 import cors from 'cors';
+import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { initReminderScheduler, executeFeeReminderDispatch, executeSingleStudentReminder, getReminderScheduleSettings, updateReminderScheduleTime } from './services/reminderScheduler';
 import { calculateStudentDueStatus, getStudentMonthFeeStatus, computeStudentBillingLedger, getMonthlyFeeForMonth, resolveInitialLedgerSnapshot, getOrdinal, formatMonthLabel, getCycleForMonth, toMonthString } from './services/billingHelper';
@@ -22,6 +23,13 @@ import { generateFeeReceiptPDFBuffer } from './services/pdfService';
 import { sendPaymentReceiptEmail, sendEmail } from './services/emailService';
 import { createFinanceRouter } from './routes/financeRoutes';
 import { initSettings, readSettings, saveSettings } from './services/settingsService';
+import {
+  buildS3ObjectKey,
+  deleteKeysFromS3,
+  getBufferFromS3,
+  getS3BucketName,
+  uploadBufferToS3
+} from './services/s3StorageService';
 
 const app = express();
 app.use(cors());
@@ -68,7 +76,35 @@ async function linkStudentStorageObjects(studentId: string, urls: Array<string |
   });
 }
 
-// Neon PostgreSQL Bucket upload endpoint for student photos, Aadhaar & ID documents
+async function deleteStorageObjectsWhere(where: any): Promise<{ count: number; freedBytes: number }> {
+  const rows = await prisma.storageObject.findMany({
+    where,
+    select: { id: true, s3Bucket: true, s3Key: true, sizeBytes: true }
+  });
+  if (rows.length === 0) return { count: 0, freedBytes: 0 };
+
+  const keysByBucket = new Map<string, string[]>();
+  let freedBytes = 0;
+  for (const row of rows) {
+    freedBytes += row.sizeBytes || 0;
+    if (row.s3Bucket && row.s3Key) {
+      const list = keysByBucket.get(row.s3Bucket) || [];
+      list.push(row.s3Key);
+      keysByBucket.set(row.s3Bucket, list);
+    }
+  }
+
+  for (const [s3Bucket, keys] of keysByBucket.entries()) {
+    await deleteKeysFromS3(s3Bucket, keys);
+  }
+
+  const del = await prisma.storageObject.deleteMany({
+    where: { id: { in: rows.map(r => r.id) } }
+  });
+  return { count: del.count, freedBytes };
+}
+
+// Neon S3 Bucket upload endpoint for student photos, Aadhaar & ID documents
 app.post('/api/upload', express.json({ limit: '20mb' }), async (req: any, res: any) => {
   try {
     const { fileName, fileData, bucket, docType, studentId } = req.body;
@@ -91,31 +127,47 @@ app.post('/api/upload', express.json({ limit: '20mb' }), async (req: any, res: a
     const normalizedBucket = bucket === 'aadhar' || docType === 'aadhar' ? 'aadhar' : 'students';
     const normalizedDocType = docType || (normalizedBucket === 'aadhar' ? 'aadhar' : 'student_id');
 
+    const objectId = crypto.randomUUID();
+    const s3Bucket = getS3BucketName(normalizedBucket);
+    const s3Key = buildS3ObjectKey(normalizedDocType, objectId, safeName);
+
+    await uploadBufferToS3({
+      bucketName: s3Bucket,
+      key: s3Key,
+      body: buffer,
+      contentType: mimeType
+    });
+
     const obj = await prisma.storageObject.create({
       data: {
+        id: objectId,
         bucket: normalizedBucket,
         docType: normalizedDocType,
+        s3Bucket,
+        s3Key,
         studentId: studentId || null,
         fileName: safeName,
         mimeType,
         sizeBytes: buffer.length,
-        data: buffer
+        data: null
       }
     });
 
     const url = `/api/buckets/${normalizedBucket}/${obj.id}/${encodeURIComponent(safeName)}`;
-    console.log(`[Neon Bucket:${normalizedBucket}]: Stored ${safeName} (${buffer.length} bytes) -> ${url}`);
+    console.log(`[Neon S3 Bucket:${s3Bucket}]: Stored ${s3Key} (${buffer.length} bytes) -> ${url}`);
     res.json({
       id: obj.id,
       bucket: obj.bucket,
       docType: obj.docType,
+      s3Bucket: obj.s3Bucket,
+      s3Key: obj.s3Key,
       fileName: obj.fileName,
       mimeType: obj.mimeType,
       sizeBytes: obj.sizeBytes,
       url
     });
   } catch (err: any) {
-    console.error('Neon bucket upload error:', err);
+    console.error('Neon S3 bucket upload error:', err);
     res.status(500).json({ error: err.message || 'File upload failed' });
   }
 });
@@ -175,7 +227,7 @@ app.get('/api/buckets/stats', async (_req, res) => {
   }
 });
 
-// Stream object from Neon PostgreSQL Bucket
+// Stream object from Neon S3 Bucket (with legacy Postgres Bytes fallback)
 app.get(['/api/buckets/:bucket/:id', '/api/buckets/:bucket/:id/:fileName'], async (req, res) => {
   try {
     const bucket = String(req.params.bucket);
@@ -186,17 +238,27 @@ app.get(['/api/buckets/:bucket/:id', '/api/buckets/:bucket/:id/:fileName'], asyn
     if (!obj) {
       return res.status(404).json({ error: 'File not found in bucket' });
     }
+
+    let fileBuffer: Buffer;
+    if (obj.s3Bucket && obj.s3Key) {
+      fileBuffer = await getBufferFromS3(obj.s3Bucket, obj.s3Key);
+    } else if (obj.data) {
+      fileBuffer = Buffer.from(obj.data);
+    } else {
+      return res.status(404).json({ error: 'File payload missing from bucket' });
+    }
+
     res.setHeader('Content-Type', obj.mimeType || 'application/octet-stream');
     res.setHeader('Content-Disposition', `inline; filename="${obj.fileName}"`);
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    res.send(Buffer.from(obj.data));
+    res.send(fileBuffer);
   } catch (err: any) {
     console.error('Failed to stream bucket file:', err);
     res.status(500).json({ error: err.message || 'Failed to read file' });
   }
 });
 
-// Clear a Neon PostgreSQL storage bucket cleanly without deleting student/fee records
+// Clear a Neon S3 storage bucket cleanly without deleting student/fee records
 app.delete('/api/buckets/:bucket/clear', async (req, res) => {
   try {
     const bucket = String(req.params.bucket);
@@ -204,11 +266,7 @@ app.delete('/api/buckets/:bucket/clear', async (req, res) => {
     let freedBytes = 0;
 
     if (bucket === 'aadhar' || bucket === 'all') {
-      const agg = await prisma.storageObject.aggregate({
-        where: { bucket: 'aadhar' },
-        _sum: { sizeBytes: true }
-      });
-      const del = await prisma.storageObject.deleteMany({ where: { bucket: 'aadhar' } });
+      const resAadhar = await deleteStorageObjectsWhere({ bucket: 'aadhar' });
       await prisma.student.updateMany({
         where: {
           OR: [
@@ -218,16 +276,12 @@ app.delete('/api/buckets/:bucket/clear', async (req, res) => {
         },
         data: { aadharCardUrl: null }
       });
-      deletedCount += del.count;
-      freedBytes += agg._sum.sizeBytes || 0;
+      deletedCount += resAadhar.count;
+      freedBytes += resAadhar.freedBytes;
     }
 
     if (bucket === 'students' || bucket === 'all') {
-      const agg = await prisma.storageObject.aggregate({
-        where: { bucket: 'students' },
-        _sum: { sizeBytes: true }
-      });
-      const del = await prisma.storageObject.deleteMany({ where: { bucket: 'students' } });
+      const resStudents = await deleteStorageObjectsWhere({ bucket: 'students' });
       await prisma.student.updateMany({
         where: {
           OR: [
@@ -246,8 +300,8 @@ app.delete('/api/buckets/:bucket/clear', async (req, res) => {
         },
         data: { studentIdCardUrl: null }
       });
-      deletedCount += del.count;
-      freedBytes += agg._sum.sizeBytes || 0;
+      deletedCount += resStudents.count;
+      freedBytes += resStudents.freedBytes;
     }
 
     if (bucket === 'receipts' || bucket === 'all') {
@@ -267,17 +321,13 @@ app.delete('/api/buckets/:bucket/clear', async (req, res) => {
           { studentId: null, createdAt: { lt: oneHourAgo } }
         ]
       };
-      const agg = await prisma.storageObject.aggregate({
-        where: targetWhere,
-        _sum: { sizeBytes: true }
-      });
-      const del = await prisma.storageObject.deleteMany({ where: targetWhere });
+      const resDeact = await deleteStorageObjectsWhere(targetWhere);
       await prisma.student.updateMany({
         where: { status: 'Deactivated' },
         data: { photoUrl: null, aadharCardUrl: null, studentIdCardUrl: null }
       });
-      deletedCount += del.count;
-      freedBytes += agg._sum.sizeBytes || 0;
+      deletedCount += resDeact.count;
+      freedBytes += resDeact.freedBytes;
     }
 
     if (!['aadhar', 'students', 'receipts', 'deactivated', 'all'].includes(bucket)) {
@@ -889,7 +939,7 @@ app.put('/api/students/:id', async (req, res) => {
       if (oldId) replacedOldIds.push(oldId);
     }
     if (replacedOldIds.length > 0) {
-      await prisma.storageObject.deleteMany({ where: { id: { in: replacedOldIds } } });
+      await deleteStorageObjectsWhere({ id: { in: replacedOldIds } });
     }
     await linkStudentStorageObjects(student.id, [student.photoUrl, student.aadharCardUrl, (student as any).studentIdCardUrl]);
 

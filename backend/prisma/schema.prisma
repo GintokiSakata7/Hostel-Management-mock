@@ -131,14 +131,16 @@ model Receipt {
 
 model StorageObject {
   id         String   @id @default(uuid())
-  bucket     String   // "students" | "aadhar"
+  bucket     String   // Logical category: "students" | "aadhar"
   docType    String?  // "photo" | "student_id" | "aadhar"
+  s3Bucket   String?  // Physical Neon S3 bucket name (e.g. "students")
+  s3Key      String?  // Object key inside S3 bucket (e.g. "aadhar/<id>_file.jpg")
   studentId  String?
   student    Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
   fileName   String
   mimeType   String
   sizeBytes  Int
-  data       Bytes
+  data       Bytes?   // Legacy nullable column; objects are stored in Neon S3 bucket
   createdAt  DateTime @default(now())
 
   @@index([bucket])
