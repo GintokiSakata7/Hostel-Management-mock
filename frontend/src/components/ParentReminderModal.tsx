@@ -121,13 +121,41 @@ export default function ParentReminderModal({
     }
   };
 
+  const buildWhatsAppParentText = () => {
+    const cleanBase = teluguText.trim();
+    if (typeof window === 'undefined') return cleanBase;
+    const voiceLink = `${window.location.origin}/api/reminders/student/${encodeURIComponent(studentId)}/voice`;
+    if (cleanBase.includes(voiceLink)) return cleanBase;
+    return `${cleanBase}\n\n🎙️ వాయిస్ మెసేజ్ వినండి (Telugu Voice Note):\n${voiceLink}`;
+  };
+
   const waParentHref = (() => {
     if (!preview?.parentPhone) return null;
     const digits = String(preview.parentPhone).replace(/\D/g, '');
     if (digits.length < 10) return null;
     const normalized = digits.length === 10 ? `91${digits}` : digits;
-    return `https://wa.me/${normalized}?text=${encodeURIComponent(teluguText)}`;
+    return `https://wa.me/${normalized}?text=${encodeURIComponent(buildWhatsAppParentText())}`;
   })();
+
+  const handleOpenWhatsAppParent = () => {
+    if (!waParentHref) {
+      showToast('Parent phone number is not set for this student', 'error');
+      return;
+    }
+    window.open(waParentHref, '_blank', 'noopener,noreferrer');
+
+    // Download the Telugu .mp3 voice note alongside opening WhatsApp so it can also be attached directly
+    if (preview?.voiceUrl) {
+      const a = document.createElement('a');
+      a.href = preview.voiceUrl;
+      a.download = `Fee_Reminder_Telugu_${(preview.studentName || 'Student').replace(/[^a-zA-Z0-9_-]/g, '_')}.mp3`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+
+    showToast('WhatsApp opened with Telugu message & voice note!', 'success');
+  };
 
   return (
     <Modal isOpen onClose={onClose} title={`Send Fee Reminder${studentName ? ` · ${studentName}` : ''}`}>
@@ -157,7 +185,7 @@ export default function ParentReminderModal({
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 500 }}>· Room {preview.roomName}</span>
               </div>
               <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 3 }}>
-                {preview.pendingMonthsCount} month(s) pending
+                {preview.pendingMonthsCount} month(s) pending{preview.parentPhone ? ` · Parent: ${preview.parentPhone}` : ''}
               </div>
             </div>
             <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--warning)' }}>
@@ -223,6 +251,36 @@ export default function ParentReminderModal({
               </span>
             </button>
           </div>
+
+          {/* Send Parent via WhatsApp (Opens WhatsApp with Telugu message + Voice Note link & MP3) */}
+          <button
+            type="button"
+            disabled={!waParentHref}
+            onClick={handleOpenWhatsAppParent}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              padding: '0.72rem 1rem',
+              borderRadius: 10,
+              background: waParentHref ? 'rgba(34,197,94,0.14)' : 'rgba(128,128,128,0.08)',
+              border: waParentHref ? '1px solid rgba(34,197,94,0.4)' : '1px solid var(--border-dim)',
+              color: waParentHref ? '#22c55e' : 'var(--text-muted)',
+              fontSize: '0.85rem',
+              fontWeight: 700,
+              cursor: waParentHref ? 'pointer' : 'not-allowed',
+              opacity: waParentHref ? 1 : 0.6
+            }}
+          >
+            <MessageSquare size={15} />
+            <span>
+              {waParentHref
+                ? `Send Parent on WhatsApp (${preview.parentPhone})`
+                : 'Send Parent on WhatsApp (No parent phone)'}
+            </span>
+          </button>
 
           {/* Preview Toggle Button */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
