@@ -58,15 +58,27 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', uptime: process.uptime(), timestamp: new Date().toISOString() });
 });
 
-function inferMimeType(fileName: string, explicitMime?: string): string {
-  if (explicitMime) return explicitMime;
+const ALLOWED_BUCKET_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf'
+]);
+
+function inferMimeType(fileName: string, explicitMime?: string): string | null {
+  const normalizedExplicit = explicitMime ? explicitMime.toLowerCase().trim() : '';
+  if (normalizedExplicit === 'image/jpg') return 'image/jpeg';
+  if (normalizedExplicit && ALLOWED_BUCKET_MIME_TYPES.has(normalizedExplicit)) {
+    return normalizedExplicit;
+  }
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.pdf')) return 'application/pdf';
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.webp')) return 'image/webp';
   if (lower.endsWith('.gif')) return 'image/gif';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-  return 'application/octet-stream';
+  return null;
 }
 
 function extractBucketObjectId(url?: string | null): string | null {
@@ -132,6 +144,9 @@ app.post('/api/upload', express.json({ limit: '20mb' }), async (req: any, res: a
 
     const safeName = `${Date.now()}_${String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
     const mimeType = inferMimeType(safeName, parsedMime);
+    if (!mimeType) {
+      return res.status(400).json({ error: 'Unsupported file type. Only JPG, PNG, WebP, GIF, and PDF are allowed.' });
+    }
     const normalizedBucket = bucket === 'aadhar' || docType === 'aadhar' ? 'aadhar' : 'students';
     const normalizedDocType = docType || (normalizedBucket === 'aadhar' ? 'aadhar' : 'student_id');
 
@@ -256,10 +271,17 @@ app.get(['/api/buckets/:bucket/:id', '/api/buckets/:bucket/:id/:fileName'], asyn
       return res.status(404).json({ error: 'File payload missing from bucket' });
     }
 
-    res.setHeader('Content-Type', obj.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `inline; filename="${obj.fileName}"`);
+    const safeFileName = String(obj.fileName || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const isAllowedMime = ALLOWED_BUCKET_MIME_TYPES.has(String(obj.mimeType || '').toLowerCase());
+    const contentType = isAllowedMime ? obj.mimeType : 'application/octet-stream';
+    const disposition = isAllowedMime ? 'inline' : 'attachment';
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `${disposition}; filename="${safeFileName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    res.send(fileBuffer);
+    res.status(200).end(fileBuffer);
   } catch (err: any) {
     console.error('Failed to stream bucket file:', err);
     res.status(500).json({ error: err.message || 'Failed to read file' });
@@ -2423,10 +2445,13 @@ app.get('/api/reminders/student/:studentId/voice', async (req, res) => {
     if (!voice.success || !voice.buffer) {
       return res.status(400).json({ success: false, error: voice.message || 'Voice note unavailable' });
     }
+    const safeFileName = String(voice.fileName || 'Fee_Reminder_Telugu.mp3').replace(/[^a-zA-Z0-9._-]/g, '_');
     res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Content-Disposition', `inline; filename="${voice.fileName || 'Fee_Reminder_Telugu.mp3'}"`);
+    res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'");
     res.setHeader('Cache-Control', 'private, max-age=900');
-    res.send(voice.buffer);
+    res.status(200).end(voice.buffer);
   } catch (err: any) {
     console.error('Telugu voice generation failed:', err);
     res.status(500).json({ success: false, error: err.message || 'Failed to generate Telugu voice note' });

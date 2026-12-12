@@ -310,13 +310,23 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+type BucketId = 'students' | 'aadhar' | 'receipts' | 'deactivated' | 'all';
+
+const BUCKET_CLEAR_ENDPOINTS: Record<BucketId, string> = {
+  students: '/api/buckets/students/clear',
+  aadhar: '/api/buckets/aadhar/clear',
+  receipts: '/api/buckets/receipts/clear',
+  deactivated: '/api/buckets/deactivated/clear',
+  all: '/api/buckets/all/clear'
+};
+
 function DataTab() {
   const { showToast } = useToast();
   const [stats, setStats] = useState<any>(null);
   const [bucketStats, setBucketStats] = useState<any>(null);
   const [loadingBuckets, setLoadingBuckets] = useState(true);
-  const [clearingBucket, setClearingBucket] = useState<string | null>(null);
-  const [confirmBucket, setConfirmBucket] = useState<{ id: string; label: string; desc: string } | null>(null);
+  const [clearingBucket, setClearingBucket] = useState<BucketId | null>(null);
+  const [confirmBucket, setConfirmBucket] = useState<{ id: BucketId; label: string; desc: string } | null>(null);
 
   const loadBucketStats = async () => {
     setLoadingBuckets(true);
@@ -337,11 +347,13 @@ function DataTab() {
     loadBucketStats();
   }, []);
 
-  const handleClearBucket = async (bucketId: string) => {
+  const handleClearBucket = async (bucketId: BucketId) => {
+    const endpoint = BUCKET_CLEAR_ENDPOINTS[bucketId];
+    if (!endpoint) return;
     setClearingBucket(bucketId);
     setConfirmBucket(null);
     try {
-      const res = await fetch(`${API}/api/buckets/${bucketId}/clear`, { method: 'DELETE' });
+      const res = await fetch(endpoint, { method: 'DELETE' });
       const data = await res.json();
       if (res.ok && data.success) {
         showToast(`Cleared ${data.deletedCount} file(s) (${formatBytes(data.freedBytes)} freed)`, 'success');
@@ -356,7 +368,15 @@ function DataTab() {
     }
   };
 
-  const bucketItems = [
+  const bucketItems: Array<{
+    id: BucketId;
+    title: string;
+    subtitle: string;
+    count: number;
+    bytes: number;
+    confirmDesc: string;
+    color: string;
+  }> = [
     {
       id: 'students',
       title: 'Students Bucket',
