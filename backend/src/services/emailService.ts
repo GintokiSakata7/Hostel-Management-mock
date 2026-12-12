@@ -163,12 +163,19 @@ export async function sendEmail(
       console.error('[Gmail Service Error]: Both Port 465 and Port 587 failed to send email:', err587.message);
 
       // If we haven't tried the HTTPS relay yet, try it now as final fallback!
-      if (!relayConfigured) {
+      if (!relayConfigured && hasRelayUrl) {
         console.log(`[Email Service]: Direct SMTP failed. Attempting fallback via HTTPS Mail Relay to ${to}...`);
         const finalRelayRes = await sendViaVercelRelay(to, subject, text, html, attachments);
         if (finalRelayRes.success) {
           return finalRelayRes;
         }
+      }
+
+      if (isRenderCloud && !hasRelayUrl) {
+        return {
+          success: false,
+          error: 'Render blocks outbound SMTP ports 465/587. Add MAIL_RELAY_URL=https://<your-vercel-domain>/api/mail-relay (and MAIL_RELAY_SECRET) in Render Environment Variables.'
+        };
       }
 
       return {

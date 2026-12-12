@@ -4,12 +4,13 @@ import {
   Save, Download, FileText,
   User, MapPin, Calendar,
   Check, X, AlertCircle, Clock, Info,
-  HardDrive, Trash2, RefreshCw, Shield
+  HardDrive, Trash2, RefreshCw, Shield, KeyRound, Lock, CheckCircle2
 } from 'lucide-react';
 import Modal from '../components/Modal';
 import ChangePasswordForm from '../components/ChangePasswordForm';
 import { useToast } from '../components/ToastContext';
 import { useSettings } from '../components/SettingsContext';
+import { clearAuthSession } from '../utils/authSession';
 
 const API = '';
 
@@ -625,14 +626,65 @@ export default function SettingsPage() {
             {activeTab === 'profile' && <ProfileTab settings={settings} onSave={saveSettings} />}
             {activeTab === 'fees' && <FeeTab settings={settings} onSave={saveSettings} />}
             {activeTab === 'security' && (
-              <SectionCard title="Admin Password & Email OTP Verification" icon={Shield}>
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '1.15rem', lineHeight: 1.6 }}>
-                  Update your portal login password. A 6-digit verification OTP will be sent to your configured Hostel Email (or system admin email) before saving changes.
-                </p>
-                <div style={{ maxWidth: 520 }}>
+              <div className="responsive-grid-3-2" style={{ alignItems: 'start' }}>
+                <SectionCard title="Change Admin Password" icon={KeyRound}>
+                  <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: 0, marginBottom: '1.15rem', lineHeight: 1.55 }}>
+                    Verify your current password and confirm with a 6-digit Email OTP before setting a new administrator password.
+                  </p>
                   <ChangePasswordForm />
-                </div>
-              </SectionCard>
+                </SectionCard>
+
+                <SectionCard title="Session & Security Status" icon={Shield}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                    {[
+                      { label: 'API Route Protection', value: 'HMAC Bearer + HttpOnly Cookie', color: 'var(--success)' },
+                      { label: 'Password Storage', value: 'Salted scrypt Encryption', color: 'var(--success)' },
+                      { label: 'OTP Target Email', value: settings.hostelEmail || 'System Admin Email (fallback)', color: 'var(--text-main)' },
+                    ].map(item => (
+                      <div key={item.label} style={{ background: 'var(--surface-3)', border: '1px solid var(--border-dim)', borderRadius: 12, padding: '0.85rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                        <div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: 2 }}>{item.label}</div>
+                          <div style={{ fontSize: '0.84rem', fontWeight: 700, color: item.color }}>{item.value}</div>
+                        </div>
+                        <CheckCircle2 size={16} color="var(--success)" style={{ flexShrink: 0 }} />
+                      </div>
+                    ))}
+
+                    {!settings.hostelEmail && (
+                      <div style={{ fontSize: '0.78rem', color: 'var(--warning)', background: 'rgba(234,179,8,0.08)', border: '1px solid rgba(234,179,8,0.25)', borderRadius: 10, padding: '0.75rem 0.9rem', lineHeight: 1.45 }}>
+                        Tip: Set <strong>Hostel Email</strong> in the Hostel Profile tab if you want OTPs sent to a custom address.
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        fetch('/api/admin/logout', { method: 'POST' }).catch(() => {});
+                        clearAuthSession();
+                        window.dispatchEvent(new Event('majin-auth-expired'));
+                      }}
+                      style={{
+                        marginTop: '0.25rem',
+                        width: '100%',
+                        padding: '0.75rem 1rem',
+                        borderRadius: 12,
+                        border: '1px solid rgba(239,68,68,0.35)',
+                        background: 'rgba(239,68,68,0.1)',
+                        color: 'var(--danger)',
+                        fontWeight: 700,
+                        fontSize: '0.85rem',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8
+                      }}
+                    >
+                      <Lock size={15} /> Lock Portal Now
+                    </button>
+                  </div>
+                </SectionCard>
+              </div>
             )}
             {activeTab === 'data' && <DataTab />}
           </>
