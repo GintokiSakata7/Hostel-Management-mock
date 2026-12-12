@@ -1099,9 +1099,16 @@ app.get('/api/buildings', async (req, res) => {
 app.post('/api/buildings', async (req, res) => {
   try {
     const { name } = req.body;
-    if (!name || !name.trim()) return res.status(400).json({ error: 'Building name is required' });
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    if (!trimmed) return res.status(400).json({ error: 'Building name is required' });
+    const existing = await prisma.building.findFirst({
+      where: { name: { equals: trimmed, mode: 'insensitive' } }
+    });
+    if (existing) {
+      return res.status(400).json({ error: `Building "${existing.name}" already exists.` });
+    }
     const building = await prisma.building.create({
-      data: { name: name.trim() }
+      data: { name: trimmed }
     });
     res.json(building);
   } catch (err: any) {
@@ -1113,10 +1120,17 @@ app.put('/api/buildings/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { name } = req.body;
-    if (!name || !name.trim()) return res.status(400).json({ error: 'Building name is required' });
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    if (!trimmed) return res.status(400).json({ error: 'Building name is required' });
+    const duplicate = await prisma.building.findFirst({
+      where: { id: { not: id }, name: { equals: trimmed, mode: 'insensitive' } }
+    });
+    if (duplicate) {
+      return res.status(400).json({ error: `Building "${duplicate.name}" already exists.` });
+    }
     const building = await prisma.building.update({
       where: { id },
-      data: { name: name.trim() }
+      data: { name: trimmed }
     });
     res.json(building);
   } catch (err: any) {
@@ -1132,21 +1146,24 @@ app.post('/api/rooms', async (req, res) => {
       return res.status(400).json({ error: 'buildingId, floor, roomNumber, and capacity are required' });
     }
 
-    // Check if room number already exists
+    const trimmedRoom = String(roomNumber).trim();
+    const trimmedFloor = String(floor).trim();
+
+    // Check if room number already exists inside THIS building
     const existing = await prisma.room.findFirst({
-      where: { roomNumber: String(roomNumber).trim() }
+      where: { buildingId: String(buildingId), roomNumber: trimmedRoom }
     });
     if (existing) {
-      return res.status(400).json({ error: `Room number ${roomNumber} already exists.` });
+      return res.status(400).json({ error: `Room ${trimmedRoom} already exists in this building (Floor ${existing.floor}).` });
     }
 
     const capNum = Math.max(1, Number(capacity));
 
     const room = await prisma.room.create({
       data: {
-        buildingId,
-        floor: String(floor).trim(),
-        roomNumber: String(roomNumber).trim(),
+        buildingId: String(buildingId),
+        floor: trimmedFloor,
+        roomNumber: trimmedRoom,
         beds: {
           create: Array.from({ length: capNum }, (_, i) => ({
             bedNumber: i + 1,
@@ -1174,6 +1191,19 @@ app.put('/api/rooms/:id', async (req, res) => {
       include: { beds: true }
     });
     if (!room) return res.status(404).json({ error: 'Room not found' });
+
+    if (roomNumber && String(roomNumber).trim() !== room.roomNumber) {
+      const dupRoom = await prisma.room.findFirst({
+        where: {
+          id: { not: id },
+          buildingId: room.buildingId,
+          roomNumber: String(roomNumber).trim()
+        }
+      });
+      if (dupRoom) {
+        return res.status(400).json({ error: `Room ${String(roomNumber).trim()} already exists in this building.` });
+      }
+    }
 
     const newCap = capacity ? Math.max(1, Number(capacity)) : room.beds.length;
     const currentCap = room.beds.length;
@@ -1275,6 +1305,8 @@ app.get('/api/rooms/:buildingId', async (req, res) => {
     return {
       id: r.roomNumber,
       dbId: r.id,
+      buildingId: r.buildingId,
+      buildingName: r.building?.name || null,
       floor: r.floor,
       capacity: r.beds.length,
       occupied,
@@ -2294,18 +2326,6 @@ app.put('/api/complaints/:id/status', async (req, res) => {
 
 
 // ─── BUILDING MANAGEMENT ─────────────────────────────────────────────────────
-// Create a new building
-app.post('/api/buildings', async (req, res) => {
-  const { name } = req.body;
-  if (!name) return res.status(400).json({ error: 'Name is required' });
-  try {
-    const building = await prisma.building.create({ data: { name } });
-    res.json(building);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 // Delete a building (cascade: delete rooms and beds inside)
 app.delete('/api/buildings/:id', async (req, res) => {
   const { id } = req.params;

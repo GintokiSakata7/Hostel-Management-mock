@@ -181,7 +181,7 @@ function PremiumRoomCard({ room, onAllocate, onPay, onPrint, onStudentClick, onU
                 Room {room.id}
               </div>
               <div style={{ color: 'var(--text-muted)', fontSize: '0.68rem', marginTop: 3 }}>
-                Floor {room.floor} · {room.capacity}-bed
+                Floor {room.floor} · {room.capacity}-bed{room.buildingName ? ` · ${room.buildingName}` : ''}
               </div>
             </div>
           </div>
@@ -1039,7 +1039,18 @@ export default function Rooms() {
     ? 'All Buildings (Global View)'
     : activeBuilding ? activeBuilding.name : 'Hostel Building';
 
-  const floors = Array.from(new Set(rooms.map(r => r.floor))).sort();
+  const floors = useMemo(
+    () =>
+      Array.from(new Set(rooms.map(r => String(r.floor)))).sort((a, b) => {
+        const na = parseInt(a, 10);
+        const nb = parseInt(b, 10);
+        if (!isNaN(na) && !isNaN(nb)) return na - nb;
+        if (!isNaN(na)) return -1;
+        if (!isNaN(nb)) return 1;
+        return a.localeCompare(b);
+      }),
+    [rooms]
+  );
   const filteredRooms = rooms.filter(r => r.id.toLowerCase().includes(search.toLowerCase()));
 
   const handleRefresh = (silent = true) => {
@@ -1050,7 +1061,7 @@ export default function Rooms() {
 
   useEffect(() => {
     if (mobileBedsRoom) {
-      const updated = rooms.find(r => r.id === mobileBedsRoom.id);
+      const updated = rooms.find(r => (r.dbId ? r.dbId === mobileBedsRoom.dbId : r.id === mobileBedsRoom.id));
       if (updated) setMobileBedsRoom(updated);
     }
   }, [rooms]);
@@ -1105,6 +1116,10 @@ export default function Rooms() {
   };
 
   const [selectedFloor, setSelectedFloor] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedFloor(null);
+  }, [selectedBuildingId]);
 
   const formatFloorName = (f: string) => {
     if (!f) return 'Floor 1';
@@ -1310,6 +1325,26 @@ export default function Rooms() {
 
         {loading ? (
           <div style={{ textAlign: 'center', padding: '5rem', color: 'var(--text-muted)' }}>Loading virtual workspace...</div>
+        ) : floors.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '3.5rem 1.5rem', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.85rem' }}>
+            <Layers3 size={36} color="var(--primary)" style={{ opacity: 0.7 }} />
+            <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-main)' }}>
+              No floors or rooms in {activeBuildingDisplayName} yet
+            </div>
+            <div style={{ fontSize: '0.82rem', maxWidth: 420 }}>
+              Add Floor 1 and your first rooms to start allocating beds and tracking dues for this building.
+            </div>
+            {selectedBuildingId !== 'all' && activeBuilding && (
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => setShowEditLayoutModal(true)}
+                style={{ marginTop: 4 }}
+              >
+                ⚙️ Add Floors &amp; Rooms
+              </button>
+            )}
+          </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
             {(selectedFloor ? [selectedFloor] : floors).map(floor => {
@@ -1376,7 +1411,7 @@ export default function Rooms() {
 
                   <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(300px, 1fr))', gap: '1rem' }}>
                     {floorRooms.map((room, i) => (
-                      <div key={room.id} className="velozty-room-box" style={{ animationDelay: `${i * 0.04}s`, animation: 'slideInUp 0.3s ease-out both' }}>
+                      <div key={room.dbId || `${room.buildingId || 'b'}-${room.id}`} className="velozty-room-box" style={{ animationDelay: `${i * 0.04}s`, animation: 'slideInUp 0.3s ease-out both' }}>
                         <PremiumRoomCard
                           room={room}
                           onRoomClick={() => {}}

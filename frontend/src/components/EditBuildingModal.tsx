@@ -57,7 +57,9 @@ export default function EditBuildingModal({
   const [isRenaming, setIsRenaming] = useState(false);
 
   // Track locally added empty floors before their first room is saved to DB
-  const [localNewFloors, setLocalNewFloors] = useState<string[]>([]);
+  const [localNewFloors, setLocalNewFloors] = useState<string[]>(() =>
+    rooms.length === 0 ? ['1'] : []
+  );
 
   const existingFloors = useMemo(
     () => sortFloors(Array.from(new Set(rooms.map(r => String(r.floor))))),
@@ -81,13 +83,16 @@ export default function EditBuildingModal({
   const [updatingRoomId, setUpdatingRoomId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (floorsList.length > 0 && !floorsList.includes(activeFloor)) {
-      setActiveFloor(floorsList[0]);
-    }
     if (existingFloors.length > 0) {
       setLocalNewFloors(prev => prev.filter(f => !existingFloors.includes(f)));
     }
-  }, [floorsList, existingFloors, activeFloor]);
+  }, [existingFloors]);
+
+  useEffect(() => {
+    if (floorsList.length > 0 && !floorsList.includes(activeFloor)) {
+      setActiveFloor(floorsList[0]);
+    }
+  }, [floorsList, activeFloor]);
 
   const floorRooms = useMemo(
     () => rooms.filter(r => String(r.floor) === String(activeFloor)),

@@ -30,8 +30,12 @@ export default function WorkspaceSelector() {
         body: JSON.stringify({ name: newBuildingName.trim() })
       });
       if (res.ok) {
+        const created = await res.json();
         showToast('New building workspace added successfully!', 'success');
         await fetchBuildings();
+        if (created?.id) {
+          setSelectedBuildingId(created.id);
+        }
         setShowAddModal(false);
         setNewBuildingName('');
       } else {
