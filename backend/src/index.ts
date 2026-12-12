@@ -542,15 +542,11 @@ app.post('/api/admin/send-password-otp', async (req, res) => {
   });
 });
 
-// Admin Password Change (requires Current Password + Confirm Password + valid Email OTP)
+// Admin Password Change (authenticated admin + Confirm Password + valid Email OTP)
 app.post('/api/admin/change-password', async (req, res) => {
-  const { currentPassword, newPassword, confirmPassword, otp } = req.body || {};
+  const { newPassword, confirmPassword, otp } = req.body || {};
   const settings = readSettings();
-  const currentPass = settings.adminPassword || 'admin123';
 
-  if (typeof currentPassword !== 'string' || !verifyPassword(currentPassword, currentPass)) {
-    return res.status(400).json({ success: false, error: 'Current password does not match' });
-  }
   if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 4) {
     return res.status(400).json({ success: false, error: 'New password must be at least 4 characters' });
   }

@@ -628,33 +628,20 @@ export default function SettingsPage() {
             {activeTab === 'security' && (
               <div className="responsive-grid-3-2" style={{ alignItems: 'start' }}>
                 <SectionCard title="Change Admin Password" icon={KeyRound}>
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: 0, marginBottom: '1.15rem', lineHeight: 1.55 }}>
-                    Verify your current password and confirm with a 6-digit Email OTP before setting a new administrator password.
-                  </p>
                   <ChangePasswordForm />
                 </SectionCard>
 
-                <SectionCard title="Session & Security Status" icon={Shield}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                    {[
-                      { label: 'API Route Protection', value: 'HMAC Bearer + HttpOnly Cookie', color: 'var(--success)' },
-                      { label: 'Password Storage', value: 'Salted scrypt Encryption', color: 'var(--success)' },
-                      { label: 'OTP Target Email', value: settings.hostelEmail || 'System Admin Email (fallback)', color: 'var(--text-main)' },
-                    ].map(item => (
-                      <div key={item.label} style={{ background: 'var(--surface-3)', border: '1px solid var(--border-dim)', borderRadius: 12, padding: '0.85rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                        <div>
-                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: 2 }}>{item.label}</div>
-                          <div style={{ fontSize: '0.84rem', fontWeight: 700, color: item.color }}>{item.value}</div>
+                <SectionCard title="Session & Security" icon={Shield}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                    <div style={{ background: 'var(--surface-3)', border: '1px solid var(--border-dim)', borderRadius: 12, padding: '0.85rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: 2 }}>OTP Delivery Email</div>
+                        <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                          {settings.hostelEmail || 'System Admin Email'}
                         </div>
-                        <CheckCircle2 size={16} color="var(--success)" style={{ flexShrink: 0 }} />
                       </div>
-                    ))}
-
-                    {!settings.hostelEmail && (
-                      <div style={{ fontSize: '0.78rem', color: 'var(--warning)', background: 'rgba(234,179,8,0.08)', border: '1px solid rgba(234,179,8,0.25)', borderRadius: 10, padding: '0.75rem 0.9rem', lineHeight: 1.45 }}>
-                        Tip: Set <strong>Hostel Email</strong> in the Hostel Profile tab if you want OTPs sent to a custom address.
-                      </div>
-                    )}
+                      <CheckCircle2 size={16} color="var(--success)" style={{ flexShrink: 0 }} />
+                    </div>
 
                     <button
                       type="button"
@@ -664,9 +651,8 @@ export default function SettingsPage() {
                         window.dispatchEvent(new Event('majin-auth-expired'));
                       }}
                       style={{
-                        marginTop: '0.25rem',
                         width: '100%',
-                        padding: '0.75rem 1rem',
+                        padding: '0.72rem 1rem',
                         borderRadius: 12,
                         border: '1px solid rgba(239,68,68,0.35)',
                         background: 'rgba(239,68,68,0.1)',
@@ -680,7 +666,7 @@ export default function SettingsPage() {
                         gap: 8
                       }}
                     >
-                      <Lock size={15} /> Lock Portal Now
+                      <Lock size={15} /> Lock Portal
                     </button>
                   </div>
                 </SectionCard>
