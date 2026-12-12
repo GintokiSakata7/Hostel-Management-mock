@@ -16,8 +16,6 @@ process.on('unhandledRejection', (reason, promise) => {
 import express from 'express';
 import cors from 'cors';
 import { PrismaClient } from '@prisma/client';
-import fs from 'fs';
-import path from 'path';
 import { initReminderScheduler, executeFeeReminderDispatch, executeSingleStudentReminder, getReminderScheduleSettings, updateReminderScheduleTime } from './services/reminderScheduler';
 import { calculateStudentDueStatus, getStudentMonthFeeStatus, computeStudentBillingLedger, getMonthlyFeeForMonth, resolveInitialLedgerSnapshot, getOrdinal, formatMonthLabel, getCycleForMonth, toMonthString } from './services/billingHelper';
 import { generateFeeReceiptPDFBuffer } from './services/pdfService';
@@ -35,12 +33,6 @@ const financeRouter = createFinanceRouter(prisma);
 const invalidateFinanceCache = () => (financeRouter as any).invalidateCache?.();
 app.use('/api/finance', financeRouter);
 
-const UPLOADS_DIR = path.join(__dirname, '../../uploads');
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-}
-app.use('/uploads', express.static(UPLOADS_DIR));
-
 // Health check endpoints for Render & monitoring
 app.get('/', (_req, res) => {
   res.json({ success: true, message: 'Majin Hostel Backend API is live & running' });
@@ -50,30 +42,253 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', uptime: process.uptime(), timestamp: new Date().toISOString() });
 });
 
-// File upload endpoint for student photo & Aadhar documents
-app.post('/api/upload', express.json({ limit: '20mb' }), (req: any, res: any) => {
+function inferMimeType(fileName: string, explicitMime?: string): string {
+  if (explicitMime) return explicitMime;
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  return 'application/octet-stream';
+}
+
+function extractBucketObjectId(url?: string | null): string | null {
+  if (!url || typeof url !== 'string') return null;
+  const match = url.match(/^\/api\/buckets\/(?:students|aadhar)\/([a-zA-Z0-9-]+)/);
+  return match ? match[1] : null;
+}
+
+async function linkStudentStorageObjects(studentId: string, urls: Array<string | null | undefined>) {
+  const ids = urls.map(extractBucketObjectId).filter((id): id is string => Boolean(id));
+  if (ids.length === 0) return;
+  await prisma.storageObject.updateMany({
+    where: { id: { in: ids } },
+    data: { studentId }
+  });
+}
+
+// Neon PostgreSQL Bucket upload endpoint for student photos, Aadhaar & ID documents
+app.post('/api/upload', express.json({ limit: '20mb' }), async (req: any, res: any) => {
   try {
-    const { fileName, fileData } = req.body;
+    const { fileName, fileData, bucket, docType, studentId } = req.body;
     if (!fileName || !fileData) {
       return res.status(400).json({ error: 'fileName and fileData are required' });
     }
 
-    const matches = fileData.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+    const matches = String(fileData).match(/^data:([A-Za-z0-9-+.\/]+);base64,(.+)$/);
     let buffer: Buffer;
+    let parsedMime: string | undefined;
     if (matches && matches.length === 3) {
+      parsedMime = matches[1];
       buffer = Buffer.from(matches[2], 'base64');
     } else {
-      buffer = Buffer.from(fileData, 'base64');
+      buffer = Buffer.from(String(fileData), 'base64');
     }
 
-    const safeName = `${Date.now()}_${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const filePath = path.join(UPLOADS_DIR, safeName);
-    fs.writeFileSync(filePath, buffer);
+    const safeName = `${Date.now()}_${String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const mimeType = inferMimeType(safeName, parsedMime);
+    const normalizedBucket = bucket === 'aadhar' || docType === 'aadhar' ? 'aadhar' : 'students';
+    const normalizedDocType = docType || (normalizedBucket === 'aadhar' ? 'aadhar' : 'student_id');
 
-    res.json({ url: `/uploads/${safeName}` });
+    const obj = await prisma.storageObject.create({
+      data: {
+        bucket: normalizedBucket,
+        docType: normalizedDocType,
+        studentId: studentId || null,
+        fileName: safeName,
+        mimeType,
+        sizeBytes: buffer.length,
+        data: buffer
+      }
+    });
+
+    const url = `/api/buckets/${normalizedBucket}/${obj.id}/${encodeURIComponent(safeName)}`;
+    console.log(`[Neon Bucket:${normalizedBucket}]: Stored ${safeName} (${buffer.length} bytes) -> ${url}`);
+    res.json({
+      id: obj.id,
+      bucket: obj.bucket,
+      docType: obj.docType,
+      fileName: obj.fileName,
+      mimeType: obj.mimeType,
+      sizeBytes: obj.sizeBytes,
+      url
+    });
   } catch (err: any) {
-    console.error('File upload error:', err);
+    console.error('Neon bucket upload error:', err);
     res.status(500).json({ error: err.message || 'File upload failed' });
+  }
+});
+
+// Neon PostgreSQL Bucket stats (students, aadhar, receipts, deactivated/orphaned)
+app.get('/api/buckets/stats', async (_req, res) => {
+  try {
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    const [studentsAgg, aadharAgg, receiptsRaw, deactivatedAgg, orphanAgg] = await Promise.all([
+      prisma.storageObject.aggregate({
+        where: { bucket: 'students' },
+        _count: { id: true },
+        _sum: { sizeBytes: true }
+      }),
+      prisma.storageObject.aggregate({
+        where: { bucket: 'aadhar' },
+        _count: { id: true },
+        _sum: { sizeBytes: true }
+      }),
+      prisma.$queryRaw<Array<{ count: number; bytes: bigint }>>`
+        SELECT COUNT(*)::int AS count, COALESCE(SUM(octet_length("pdfData")), 0)::bigint AS bytes FROM "Receipt"
+      `,
+      prisma.storageObject.aggregate({
+        where: { student: { status: 'Deactivated' } },
+        _count: { id: true },
+        _sum: { sizeBytes: true }
+      }),
+      prisma.storageObject.aggregate({
+        where: { studentId: null, createdAt: { lt: oneHourAgo } },
+        _count: { id: true },
+        _sum: { sizeBytes: true }
+      })
+    ]);
+
+    const receiptsCount = Number(receiptsRaw?.[0]?.count || 0);
+    const receiptsBytes = Number(receiptsRaw?.[0]?.bytes || 0);
+    const studentsCount = studentsAgg._count.id || 0;
+    const studentsBytes = studentsAgg._sum.sizeBytes || 0;
+    const aadharCount = aadharAgg._count.id || 0;
+    const aadharBytes = aadharAgg._sum.sizeBytes || 0;
+    const deactivatedCount = (deactivatedAgg._count.id || 0) + (orphanAgg._count.id || 0);
+    const deactivatedBytes = (deactivatedAgg._sum.sizeBytes || 0) + (orphanAgg._sum.sizeBytes || 0);
+
+    res.json({
+      buckets: {
+        students: { count: studentsCount, sizeBytes: studentsBytes },
+        aadhar: { count: aadharCount, sizeBytes: aadharBytes },
+        receipts: { count: receiptsCount, sizeBytes: receiptsBytes },
+        deactivated: { count: deactivatedCount, sizeBytes: deactivatedBytes }
+      },
+      totalFiles: studentsCount + aadharCount + receiptsCount,
+      totalBytes: studentsBytes + aadharBytes + receiptsBytes
+    });
+  } catch (err: any) {
+    console.error('Failed to get bucket stats:', err);
+    res.status(500).json({ error: err.message || 'Failed to get storage bucket stats' });
+  }
+});
+
+// Stream object from Neon PostgreSQL Bucket
+app.get(['/api/buckets/:bucket/:id', '/api/buckets/:bucket/:id/:fileName'], async (req, res) => {
+  try {
+    const bucket = String(req.params.bucket);
+    const id = String(req.params.id);
+    const obj = await prisma.storageObject.findFirst({
+      where: { id, bucket }
+    });
+    if (!obj) {
+      return res.status(404).json({ error: 'File not found in bucket' });
+    }
+    res.setHeader('Content-Type', obj.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${obj.fileName}"`);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(Buffer.from(obj.data));
+  } catch (err: any) {
+    console.error('Failed to stream bucket file:', err);
+    res.status(500).json({ error: err.message || 'Failed to read file' });
+  }
+});
+
+// Clear a Neon PostgreSQL storage bucket cleanly without deleting student/fee records
+app.delete('/api/buckets/:bucket/clear', async (req, res) => {
+  try {
+    const bucket = String(req.params.bucket);
+    let deletedCount = 0;
+    let freedBytes = 0;
+
+    if (bucket === 'aadhar' || bucket === 'all') {
+      const agg = await prisma.storageObject.aggregate({
+        where: { bucket: 'aadhar' },
+        _sum: { sizeBytes: true }
+      });
+      const del = await prisma.storageObject.deleteMany({ where: { bucket: 'aadhar' } });
+      await prisma.student.updateMany({
+        where: {
+          OR: [
+            { aadharCardUrl: { startsWith: '/api/buckets/aadhar/' } },
+            { aadharCardUrl: { startsWith: '/uploads/' } }
+          ]
+        },
+        data: { aadharCardUrl: null }
+      });
+      deletedCount += del.count;
+      freedBytes += agg._sum.sizeBytes || 0;
+    }
+
+    if (bucket === 'students' || bucket === 'all') {
+      const agg = await prisma.storageObject.aggregate({
+        where: { bucket: 'students' },
+        _sum: { sizeBytes: true }
+      });
+      const del = await prisma.storageObject.deleteMany({ where: { bucket: 'students' } });
+      await prisma.student.updateMany({
+        where: {
+          OR: [
+            { photoUrl: { startsWith: '/api/buckets/students/' } },
+            { photoUrl: { startsWith: '/uploads/' } }
+          ]
+        },
+        data: { photoUrl: null }
+      });
+      await prisma.student.updateMany({
+        where: {
+          OR: [
+            { studentIdCardUrl: { startsWith: '/api/buckets/students/' } },
+            { studentIdCardUrl: { startsWith: '/uploads/' } }
+          ]
+        },
+        data: { studentIdCardUrl: null }
+      });
+      deletedCount += del.count;
+      freedBytes += agg._sum.sizeBytes || 0;
+    }
+
+    if (bucket === 'receipts' || bucket === 'all') {
+      const raw = await prisma.$queryRaw<Array<{ count: number; bytes: bigint }>>`
+        SELECT COUNT(*)::int AS count, COALESCE(SUM(octet_length("pdfData")), 0)::bigint AS bytes FROM "Receipt"
+      `;
+      const del = await prisma.receipt.deleteMany({});
+      deletedCount += del.count;
+      freedBytes += Number(raw?.[0]?.bytes || 0);
+    }
+
+    if (bucket === 'deactivated') {
+      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+      const targetWhere: any = {
+        OR: [
+          { student: { status: 'Deactivated' } },
+          { studentId: null, createdAt: { lt: oneHourAgo } }
+        ]
+      };
+      const agg = await prisma.storageObject.aggregate({
+        where: targetWhere,
+        _sum: { sizeBytes: true }
+      });
+      const del = await prisma.storageObject.deleteMany({ where: targetWhere });
+      await prisma.student.updateMany({
+        where: { status: 'Deactivated' },
+        data: { photoUrl: null, aadharCardUrl: null, studentIdCardUrl: null }
+      });
+      deletedCount += del.count;
+      freedBytes += agg._sum.sizeBytes || 0;
+    }
+
+    if (!['aadhar', 'students', 'receipts', 'deactivated', 'all'].includes(bucket)) {
+      return res.status(400).json({ error: `Unknown bucket "${bucket}". Valid buckets: students, aadhar, receipts, deactivated, all` });
+    }
+
+    console.log(`[Neon Bucket Clear:${bucket}]: Cleared ${deletedCount} objects (${freedBytes} bytes freed)`);
+    res.json({ success: true, bucket, deletedCount, freedBytes });
+  } catch (err: any) {
+    console.error('Failed to clear bucket:', err);
+    res.status(500).json({ error: err.message || 'Failed to clear bucket' });
   }
 });
 
@@ -261,13 +476,14 @@ app.get('/api/stats', async (req, res) => {
     ? {
         status: { in: ['pending', 'in-progress'] },
         student: {
+          status: { not: 'Deactivated' },
           OR: [
             { beds: { some: { room: { buildingId: effectiveBuildingId } } } },
             { beds: { none: {} } }
           ]
         }
       }
-    : { status: { in: ['pending', 'in-progress'] } };
+    : { status: { in: ['pending', 'in-progress'] }, student: { status: { not: 'Deactivated' } } };
   const cm = currentMonth();
   const feeWhere: any = isBuildingFiltered
     ? {
@@ -393,20 +609,22 @@ app.get('/api/activities', async (req, res) => {
 
 // ─── STUDENTS (optimized — scoped fee queries, computed due status uses settings) ─
 app.get('/api/students', async (req, res) => {
-  const { month, buildingId } = req.query as { month?: string; buildingId?: string };
+  const { month, buildingId, includeDeactivated } = req.query as { month?: string; buildingId?: string; includeDeactivated?: string };
   const m = month || currentMonth();
   const settings = readSettings();
   const monthlyFee = Number(settings.monthlyFee) || 6000;
 
   const effectiveBuildingId = await resolveBuildingId(buildingId);
+  const statusCondition = includeDeactivated === 'true' ? {} : { status: { not: 'Deactivated' } };
   const studentWhere: any = effectiveBuildingId
     ? {
+        ...statusCondition,
         OR: [
           { beds: { some: { room: { buildingId: effectiveBuildingId } } } },
           { beds: { none: {} } }
         ]
       }
-    : {};
+    : statusCondition;
 
   const students = await prisma.student.findMany({
     where: studentWhere,
@@ -484,6 +702,7 @@ app.get('/api/students', async (req, res) => {
       address: s.address,
       pincode: s.pincode,
       status: s.status,
+      deactivatedAt: (s as any).deactivatedAt ? (s as any).deactivatedAt.toISOString() : null,
       // Notice Period / Departure details
       isOnNotice: (s as any).isOnNotice || false,
       noticeVacateDate: (s as any).noticeVacateDate ? (s as any).noticeVacateDate.toISOString().split('T')[0] : null,
@@ -568,7 +787,7 @@ app.post('/api/students', async (req, res) => {
 
     const student = await prisma.student.create({
       data: {
-        name, gender, dob: dob ? new Date(dob) : undefined, email, photoUrl,
+        name, gender, dob: dob ? new Date(dob) : undefined, email, photoUrl: photoUrl || undefined,
         course,
         branch: branch || 'General',
         year: year || '1st Year',
@@ -591,6 +810,7 @@ app.post('/api/students', async (req, res) => {
         noticeReason: noticeReason || undefined
       } as any
     });
+    await linkStudentStorageObjects(student.id, [photoUrl, aadharCardUrl, studentIdCardUrl]);
     res.json(student);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -600,6 +820,10 @@ app.post('/api/students', async (req, res) => {
 app.put('/api/students/:id', async (req, res) => {
   try {
     const { id } = req.params;
+    const existingStudent = await prisma.student.findUnique({ where: { id } });
+    if (!existingStudent) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
     const {
       name, gender, dob, email, photoUrl,
       course, branch, year, rollNumber,
@@ -611,7 +835,8 @@ app.put('/api/students/:id', async (req, res) => {
       feeStatusPreset, unpaidMonthsCount, openingAmount, billingStartMonth, openingBalance
     } = req.body;
     const updateData: any = {
-      name, gender, dob: dob ? new Date(dob) : undefined, email, photoUrl,
+      name, gender, dob: dob ? new Date(dob) : undefined, email,
+      photoUrl: photoUrl !== undefined ? (photoUrl || null) : undefined,
       course, branch, year, rollNumber,
       dateOfJoining: dateOfJoining ? new Date(dateOfJoining) : undefined,
       aadhar,
@@ -648,6 +873,26 @@ app.put('/api/students/:id', async (req, res) => {
       where: { id },
       data: updateData
     });
+
+    // Clean up replaced/removed Neon bucket objects when URLs change
+    const replacedOldIds: string[] = [];
+    if (photoUrl !== undefined && existingStudent.photoUrl && existingStudent.photoUrl !== (photoUrl || null)) {
+      const oldId = extractBucketObjectId(existingStudent.photoUrl);
+      if (oldId) replacedOldIds.push(oldId);
+    }
+    if (aadharCardUrl !== undefined && existingStudent.aadharCardUrl && existingStudent.aadharCardUrl !== (aadharCardUrl || null)) {
+      const oldId = extractBucketObjectId(existingStudent.aadharCardUrl);
+      if (oldId) replacedOldIds.push(oldId);
+    }
+    if (studentIdCardUrl !== undefined && (existingStudent as any).studentIdCardUrl && (existingStudent as any).studentIdCardUrl !== (studentIdCardUrl || null)) {
+      const oldId = extractBucketObjectId((existingStudent as any).studentIdCardUrl);
+      if (oldId) replacedOldIds.push(oldId);
+    }
+    if (replacedOldIds.length > 0) {
+      await prisma.storageObject.deleteMany({ where: { id: { in: replacedOldIds } } });
+    }
+    await linkStudentStorageObjects(student.id, [student.photoUrl, student.aadharCardUrl, (student as any).studentIdCardUrl]);
+
     res.json(student);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -698,7 +943,8 @@ app.put('/api/students/:id/readmit', async (req, res) => {
     const student = await prisma.student.update({
       where: { id },
       data: {
-        status: 'Active'
+        status: 'Active',
+        deactivatedAt: null
       }
     });
     res.json({ success: true, student });
@@ -707,29 +953,25 @@ app.put('/api/students/:id/readmit', async (req, res) => {
   }
 });
 
+// Soft-delete student: preserve all DB records, fee history, receipts, complaints & bucket files;
+// vacate bed and mark status = 'Deactivated' with timestamp.
 app.delete('/api/students/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const student = await prisma.student.findUnique({ where: { id } });
-    if (student) {
-      if (student.photoUrl && student.photoUrl.startsWith('/uploads/')) {
-        const p = path.join(UPLOADS_DIR, path.basename(student.photoUrl));
-        if (fs.existsSync(p)) {
-          try { fs.unlinkSync(p); } catch (e) { console.error('Error unlinking photo:', e); }
-        }
-      }
-      if (student.aadharCardUrl && student.aadharCardUrl.startsWith('/uploads/')) {
-        const p = path.join(UPLOADS_DIR, path.basename(student.aadharCardUrl));
-        if (fs.existsSync(p)) {
-          try { fs.unlinkSync(p); } catch (e) { console.error('Error unlinking Aadhaar document:', e); }
-        }
-      }
+    if (!student) {
+      return res.status(404).json({ error: 'Student not found' });
     }
-    await prisma.fee.deleteMany({ where: { studentId: id } });
-    await prisma.complaint.deleteMany({ where: { studentId: id } });
     await prisma.bed.updateMany({ where: { studentId: id }, data: { studentId: null, status: 'available' } });
-    await prisma.student.delete({ where: { id } });
-    res.json({ success: true });
+    const deactivated = await prisma.student.update({
+      where: { id },
+      data: {
+        status: 'Deactivated',
+        deactivatedAt: new Date(),
+        isOnNotice: false
+      }
+    });
+    res.json({ success: true, student: deactivated });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -738,6 +980,7 @@ app.delete('/api/students/:id', async (req, res) => {
 // Lightweight student list for dropdowns (allocation modal etc.) — avoids loading fees/full data
 app.get('/api/students/names', async (req, res) => {
   const students = await prisma.student.findMany({
+    where: { status: { not: 'Deactivated' } },
     select: {
       id: true,
       name: true,
@@ -1832,10 +2075,11 @@ app.get('/api/reports/fees', async (req, res) => {
   });
 
   const rows = students.map(s => {
+    const fee = s.fees.find(f => f.month === m && f.status === 'Completed') || null;
+    if (s.status === 'Deactivated' && !fee) return null;
     const monthStatus = getStudentMonthFeeStatus(s, m, now, monthlyFee);
     // Skip residents who were not yet admitted in this month
     if (monthStatus.status === 'Not Enrolled') return null;
-    const fee = s.fees.find(f => f.month === m && f.status === 'Completed') || null;
     const bed = s.beds[0] || null;
     return {
       name: s.name, course: s.course, branch: s.branch, year: s.year,
@@ -1899,7 +2143,8 @@ app.get('/api/reports/students', async (req, res) => {
       room: bed ? bed.room.roomNumber : 'Unallocated',
       bedNumber: bed ? bed.bedNumber : null,
       admissionDate: s.dateOfJoining?.toISOString().split('T')[0] || null,
-      status: s.status
+      status: s.status,
+      deactivatedAt: (s as any).deactivatedAt?.toISOString().split('T')[0] || null
     };
   }));
 });
@@ -2203,7 +2448,10 @@ app.get('/api/notifications', async (req, res) => {
       prisma.complaint.findMany({
         where: {
           status: { in: ['pending', 'in-progress'] },
-          ...(filterByBuilding ? { student: studentWhere } : {})
+          student: {
+            status: { not: 'Deactivated' },
+            ...(filterByBuilding ? studentWhere : {})
+          }
         },
         take: 5,
         orderBy: { date: 'desc' },

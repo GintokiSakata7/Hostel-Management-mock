@@ -992,7 +992,7 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc }: { s
   };
 
   const handleFileUpload = async (
-    fieldKey: 'aadharCardUrl' | 'studentIdCardUrl',
+    fieldKey: 'photoUrl' | 'aadharCardUrl' | 'studentIdCardUrl',
     docLabel: string,
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -1004,26 +1004,39 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc }: { s
       return;
     }
 
+    const bucket = fieldKey === 'aadharCardUrl' ? 'aadhar' : 'students';
+    const docType = fieldKey === 'aadharCardUrl' ? 'aadhar' : fieldKey === 'photoUrl' ? 'photo' : 'student_id';
+
     setUploadingDocs(prev => ({ ...prev, [fieldKey]: true }));
     try {
       const reader = new FileReader();
       reader.onload = async () => {
-        const base64Data = reader.result as string;
-        f(fieldKey, base64Data);
-
-        const res = await fetch('/api/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fileName: file.name, fileData: base64Data })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          f(fieldKey, data.url);
-          showToast(`${docLabel} attached successfully!`, 'success');
-        } else {
-          showToast('Failed to upload file to server', 'error');
+        try {
+          const base64Data = reader.result as string;
+          const res = await fetch('/api/upload', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fileName: file.name,
+              fileData: base64Data,
+              bucket,
+              docType,
+              studentId: student?.dbId || student?.id || undefined
+            })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            f(fieldKey, data.url);
+            showToast(`${docLabel} stored in Neon "${bucket}" bucket!`, 'success');
+          } else {
+            const errData = await res.json().catch(() => ({}));
+            showToast(errData.error || 'Failed to upload file to Neon bucket', 'error');
+          }
+        } catch (err: any) {
+          showToast('Upload error: ' + err.message, 'error');
+        } finally {
+          setUploadingDocs(prev => ({ ...prev, [fieldKey]: false }));
         }
-        setUploadingDocs(prev => ({ ...prev, [fieldKey]: false }));
       };
       reader.readAsDataURL(file);
     } catch (err: any) {
@@ -1495,9 +1508,16 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc }: { s
             </div>
           )}
 
-          {/* Optional Identity Document Uploads (Aadhaar Card & Student ID Card) */}
+          {/* Optional Profile Photo & Identity Document Uploads (Neon Postgres Buckets) */}
           <div className="responsive-grid-2" style={{ gap: '0.85rem' }}>
             {[
+              {
+                key: 'photoUrl' as const,
+                fieldLabel: 'Student Photo (Optional)',
+                attachedLabel: 'Student Photo Attached',
+                emptyLabel: 'Upload Student Photo',
+                toastLabel: 'Student photo'
+              },
               {
                 key: 'aadharCardUrl' as const,
                 fieldLabel: 'Aadhaar Card Photo (Optional)',
@@ -1528,20 +1548,46 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc }: { s
                   }}>
                     {docUrl ? (
                       <div style={{ position: 'relative', flexShrink: 0 }}>
-                        <img
-                          src={docUrl}
-                          alt={`${doc.toastLabel} preview`}
-                          onClick={() => onPreviewDoc(docUrl)}
-                          title="Click to inspect photo"
-                          style={{
-                            width: 56,
-                            height: 56,
-                            borderRadius: 10,
-                            objectFit: 'cover',
-                            border: '2px solid var(--primary)',
-                            cursor: 'pointer'
-                          }}
-                        />
+                        {docUrl.toLowerCase().endsWith('.pdf') || docUrl.startsWith('data:application/pdf') ? (
+                          <div
+                            onClick={() => onPreviewDoc(docUrl)}
+                            title="Click to inspect PDF"
+                            style={{
+                              width: 56,
+                              height: 56,
+                              borderRadius: 10,
+                              border: '2px solid var(--primary)',
+                              background: 'rgba(249,115,22,0.12)',
+                              color: 'var(--primary)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 2,
+                              cursor: 'pointer',
+                              fontSize: '0.62rem',
+                              fontWeight: 800
+                            }}
+                          >
+                            <FileText size={20} />
+                            <span>PDF</span>
+                          </div>
+                        ) : (
+                          <img
+                            src={docUrl}
+                            alt={`${doc.toastLabel} preview`}
+                            onClick={() => onPreviewDoc(docUrl)}
+                            title="Click to inspect photo"
+                            style={{
+                              width: 56,
+                              height: 56,
+                              borderRadius: 10,
+                              objectFit: 'cover',
+                              border: '2px solid var(--primary)',
+                              cursor: 'pointer'
+                            }}
+                          />
+                        )}
                         <button
                           type="button"
                           onClick={() => f(doc.key, '')}
@@ -1770,25 +1816,25 @@ export default function Students() {
     });
   };
 
-  const handlePermanentDelete = (student: any) => {
+  const handleDeactivateStudent = (student: any) => {
     setConfirmState({
       isOpen: true,
-      title: 'Permanent Database Purge',
-      message: `⚠️ PERMANENT DELETE: Delete ${student.name} and ALL associated fee records, complaints, photo, and Aadhaar documents permanently from the database? This action CANNOT be undone.`,
-      confirmText: 'Permanently Delete',
+      title: 'Deactivate & Archive Student',
+      message: `Deactivate ${student.name}? They will be removed from the resident list and unallocated from any room, while all fee records, receipts, complaints, and documents remain safely preserved in the database with a deactivation timestamp.`,
+      confirmText: 'Deactivate Student',
       variant: 'danger',
       onConfirm: async () => {
         setConfirmState(null);
         try {
           const res = await fetch(`/api/students/${student.dbId}`, { method: 'DELETE' });
           if (res.ok) {
-            showToast('Student profile & documents permanently deleted from DB', 'success');
+            showToast(`${student.name} deactivated (DB records & receipts preserved)`, 'success');
             fetchStudents();
           } else {
-            showToast('Delete failed', 'error');
+            showToast('Deactivation failed', 'error');
           }
         } catch (e: any) {
-          showToast('Delete error: ' + e.message, 'error');
+          showToast('Deactivation error: ' + e.message, 'error');
         }
       }
     });
@@ -2220,8 +2266,8 @@ export default function Students() {
                           </button>
                           <button 
                             className="icon-btn-small delete" 
-                            title={`Permanently delete ${student.name} and purge documents from DB`} 
-                            onClick={() => handlePermanentDelete(student)}
+                            title={`Deactivate ${student.name} (records preserved in DB)`} 
+                            onClick={() => handleDeactivateStudent(student)}
                             style={{ color: '#ef4444' }}
                           >
                             <Trash2 size={16} />
@@ -2598,7 +2644,7 @@ export default function Students() {
                         <RotateCcw size={13} /> Re-admit
                       </button>
                       <button
-                        onClick={(e) => { e.stopPropagation(); handlePermanentDelete(student); }}
+                        onClick={(e) => { e.stopPropagation(); handleDeactivateStudent(student); }}
                         style={{
                           width: 36,
                           height: 36,
@@ -2611,7 +2657,7 @@ export default function Students() {
                           justifyContent: 'center',
                           cursor: 'pointer'
                         }}
-                        title="Permanently Delete"
+                        title="Deactivate Student"
                       >
                         <Trash2 size={14} />
                       </button>

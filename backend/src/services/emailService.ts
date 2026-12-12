@@ -55,7 +55,12 @@ async function sendViaVercelRelay(
   html?: string,
   attachments?: { filename: string; content: Buffer }[]
 ): Promise<{ success: boolean; error?: string; messageId?: string }> {
-  const relayUrl = process.env.MAIL_RELAY_URL || 'https://hostel-management-mock.vercel.app/mail-relay';
+  const configuredUrl = process.env.MAIL_RELAY_URL || (process.env.FRONTEND_URL ? `${process.env.FRONTEND_URL.replace(/\/$/, '')}/api/mail-relay` : '');
+  if (!configuredUrl) {
+    console.warn('[Email Service Relay Warning]: MAIL_RELAY_URL is not configured in environment variables.');
+    return { success: false, error: 'MAIL_RELAY_URL environment variable is not configured' };
+  }
+  const relayUrl = configuredUrl;
   const relaySecret = process.env.MAIL_RELAY_SECRET || 'majin-hostel-mail-relay-2026-sec';
 
   const serializedAttachments = attachments?.map((att) => ({
@@ -115,7 +120,8 @@ export async function sendEmail(
   attachments?: { filename: string; content: Buffer }[]
 ): Promise<{ success: boolean; error?: string; messageId?: string }> {
   const isRenderCloud = process.env.RENDER === 'true' || !!process.env.RENDER_SERVICE_ID;
-  const relayConfigured = isRenderCloud || !!process.env.MAIL_RELAY_URL;
+  const hasRelayUrl = Boolean(process.env.MAIL_RELAY_URL || process.env.FRONTEND_URL);
+  const relayConfigured = isRenderCloud && hasRelayUrl ? true : Boolean(process.env.MAIL_RELAY_URL || process.env.FRONTEND_URL);
 
   // On Render Cloud Free Tier, outbound ports 25, 465, and 587 are blocked at the firewall level.
   // We prioritize the HTTPS Mail Relay over Port 443 to avoid connection timeouts!

@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import { PrismaClient } from '@prisma/client';
 
 export interface AppSettingsData {
@@ -20,8 +18,6 @@ export interface AppSettingsData {
   dueDateDay: number;
   reminderTime: string;
 }
-
-const SETTINGS_FILE = path.join(__dirname, '../../../settings.json');
 
 const DEFAULT_SETTINGS: AppSettingsData = {
   hostelName: 'VMR Hostel',
@@ -44,36 +40,16 @@ const DEFAULT_SETTINGS: AppSettingsData = {
 
 let _settingsCache: AppSettingsData | null = null;
 
-function readFromFileFallback(): AppSettingsData {
-  try {
-    if (fs.existsSync(SETTINGS_FILE)) {
-      const data = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'));
-      return { ...DEFAULT_SETTINGS, ...data };
-    }
-  } catch (err) {
-    console.error('[SettingsService] Failed to read fallback settings.json:', err);
-  }
-  return { ...DEFAULT_SETTINGS };
-}
-
-function syncToFile(data: AppSettingsData) {
-  try {
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(data, null, 2), 'utf-8');
-  } catch (err) {
-    console.error('[SettingsService] Failed to write settings.json backup:', err);
-  }
-}
-
 /**
  * Initializes settings on app startup from PostgreSQL DB.
- * If no setting row exists in DB, seeds it from settings.json or defaults.
+ * If no setting row exists in DB, seeds it from defaults.
  */
 export async function initSettings(prisma: PrismaClient): Promise<AppSettingsData> {
   try {
     let row = await prisma.setting.findUnique({ where: { id: 'default' } });
     if (!row) {
-      console.log('[SettingsService] No settings found in DB. Seeding from settings.json...');
-      const fallback = readFromFileFallback();
+      console.log('[SettingsService] No settings found in DB. Seeding default settings into PostgreSQL...');
+      const fallback = DEFAULT_SETTINGS;
       row = await prisma.setting.create({
         data: {
           id: 'default',
@@ -120,13 +96,10 @@ export async function initSettings(prisma: PrismaClient): Promise<AppSettingsDat
       reminderTime: row.reminderTime
     };
 
-    // Keep settings.json in sync with DB
-    syncToFile(_settingsCache);
-
     return _settingsCache;
   } catch (err: any) {
     console.error('[SettingsService] DB connection error while loading settings:', err.message);
-    _settingsCache = readFromFileFallback();
+    _settingsCache = { ...DEFAULT_SETTINGS };
     return _settingsCache;
   }
 }
@@ -137,13 +110,11 @@ export async function initSettings(prisma: PrismaClient): Promise<AppSettingsDat
  */
 export function readSettings(): AppSettingsData {
   if (_settingsCache) return _settingsCache;
-  _settingsCache = readFromFileFallback();
-  return _settingsCache;
+  return { ...DEFAULT_SETTINGS };
 }
 
 /**
- * Saves and persists settings to PostgreSQL DB.
- * Updates in-memory cache and backup settings.json file.
+ * Saves and persists settings to PostgreSQL DB and updates in-memory cache.
  */
 export async function saveSettings(prisma: PrismaClient, incoming: Partial<AppSettingsData>): Promise<AppSettingsData> {
   const current = readSettings();
@@ -235,8 +206,6 @@ export async function saveSettings(prisma: PrismaClient, incoming: Partial<AppSe
     dueDateDay: Number(saved.dueDateDay),
     reminderTime: saved.reminderTime
   };
-
-  syncToFile(_settingsCache);
 
   console.log('[SettingsService] Settings persisted to DB:', {
     monthlyFee: _settingsCache.monthlyFee,

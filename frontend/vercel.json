@@ -13,10 +13,6 @@
       "destination": "https://vmr-website.onrender.com/api/:match*"
     },
     {
-      "source": "/uploads/:match*",
-      "destination": "https://vmr-website.onrender.com/uploads/:match*"
-    },
-    {
       "source": "/((?!assets/|favicon.svg|.*\\..*).*)",
       "destination": "/index.html"
     }

@@ -51,7 +51,8 @@ model Student {
   securityDeposit         Float?
   // Legacy field (kept for backward compat — actual fee status comes from Fee records)
   feeStatus               String      @default("Pending") // Paid, Pending
-  status                  String      @default("Active")  // Active, On Leave
+  status                  String      @default("Active")  // Active, On Leave, Vacated, Deactivated
+  deactivatedAt           DateTime?
   // Notice Period / Departure
   isOnNotice              Boolean     @default(false)
   noticeVacateDate        DateTime?
@@ -63,6 +64,7 @@ model Student {
   beds                    Bed[]
   fees                    Fee[]
   complaints              Complaint[]
+  storageObjects          StorageObject[]
 }
 
 model Building {
@@ -125,6 +127,23 @@ model Receipt {
   mimeType    String   @default("application/pdf")
   pdfData     Bytes
   createdAt   DateTime @default(now())
+}
+
+model StorageObject {
+  id         String   @id @default(uuid())
+  bucket     String   // "students" | "aadhar"
+  docType    String?  // "photo" | "student_id" | "aadhar"
+  studentId  String?
+  student    Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  fileName   String
+  mimeType   String
+  sizeBytes  Int
+  data       Bytes
+  createdAt  DateTime @default(now())
+
+  @@index([bucket])
+  @@index([studentId])
+  @@index([bucket, docType])
 }
 
 model WhatsAppLog {

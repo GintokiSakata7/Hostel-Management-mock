@@ -3,7 +3,8 @@ import {
   Settings, Building2, IndianRupee, Database,
   Save, Download, FileText,
   User, MapPin, Calendar,
-  Check, X, AlertCircle, Clock, Info
+  Check, X, AlertCircle, Clock, Info,
+  HardDrive, Trash2, RefreshCw
 } from 'lucide-react';
 import Modal from '../components/Modal';
 import { useToast } from '../components/ToastContext';
@@ -385,16 +386,186 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
 }
 
 // ─── DATA TAB ─────────────────────────────────────────────────────────────────
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function DataTab() {
   const { showToast } = useToast();
   const [stats, setStats] = useState<any>(null);
+  const [bucketStats, setBucketStats] = useState<any>(null);
+  const [loadingBuckets, setLoadingBuckets] = useState(true);
+  const [clearingBucket, setClearingBucket] = useState<string | null>(null);
+  const [confirmBucket, setConfirmBucket] = useState<{ id: string; label: string; desc: string } | null>(null);
+
+  const loadBucketStats = async () => {
+    setLoadingBuckets(true);
+    try {
+      const res = await fetch(`${API}/api/buckets/stats`);
+      if (res.ok) {
+        setBucketStats(await res.json());
+      }
+    } catch (err) {
+      console.error('Failed to load bucket stats:', err);
+    } finally {
+      setLoadingBuckets(false);
+    }
+  };
 
   useEffect(() => {
     fetch(`${API}/api/stats`).then(r => r.json()).then(setStats);
+    loadBucketStats();
   }, []);
+
+  const handleClearBucket = async (bucketId: string) => {
+    setClearingBucket(bucketId);
+    setConfirmBucket(null);
+    try {
+      const res = await fetch(`${API}/api/buckets/${bucketId}/clear`, { method: 'DELETE' });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast(`Cleared ${data.deletedCount} file(s) (${formatBytes(data.freedBytes)} freed)`, 'success');
+        await loadBucketStats();
+      } else {
+        showToast(data.error || 'Failed to clear bucket', 'error');
+      }
+    } catch (err: any) {
+      showToast('Clear error: ' + err.message, 'error');
+    } finally {
+      setClearingBucket(null);
+    }
+  };
+
+  const bucketItems = [
+    {
+      id: 'students',
+      title: 'Students Bucket',
+      subtitle: 'Profile photos & student ID card uploads',
+      count: bucketStats?.buckets?.students?.count ?? 0,
+      bytes: bucketStats?.buckets?.students?.sizeBytes ?? 0,
+      confirmDesc: 'Delete all student profile photos and student ID card files stored in the Neon "students" bucket? Student profile records stay intact.',
+      color: 'var(--primary)'
+    },
+    {
+      id: 'aadhar',
+      title: 'Aadhaar Bucket',
+      subtitle: 'Resident Aadhaar card documents',
+      count: bucketStats?.buckets?.aadhar?.count ?? 0,
+      bytes: bucketStats?.buckets?.aadhar?.sizeBytes ?? 0,
+      confirmDesc: 'Delete all Aadhaar card files stored in the Neon "aadhar" bucket? Student records stay intact.',
+      color: '#38bdf8'
+    },
+    {
+      id: 'receipts',
+      title: 'Receipts Bucket',
+      subtitle: 'Cached PDF fee receipts (regenerates on demand)',
+      count: bucketStats?.buckets?.receipts?.count ?? 0,
+      bytes: bucketStats?.buckets?.receipts?.sizeBytes ?? 0,
+      confirmDesc: 'Clear cached receipt PDFs from PostgreSQL? Fee payment records stay safe and PDFs regenerate automatically if viewed again.',
+      color: 'var(--success)'
+    },
+    {
+      id: 'deactivated',
+      title: 'Deactivated / Orphaned',
+      subtitle: 'Files from deactivated students or stale uploads',
+      count: bucketStats?.buckets?.deactivated?.count ?? 0,
+      bytes: bucketStats?.buckets?.deactivated?.sizeBytes ?? 0,
+      confirmDesc: 'Clean up uploaded files belonging to deactivated students and stale unlinked uploads? Active residents are untouched.',
+      color: 'var(--warning)'
+    }
+  ];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+      <SectionCard title="Neon PostgreSQL Storage Buckets" icon={HardDrive}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', margin: 0, lineHeight: 1.5 }}>
+            All uploaded images, Aadhaar documents, and PDF receipts are persisted in Neon PostgreSQL buckets. Clear individual buckets anytime to reclaim database storage without deleting student or payment records.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={loadBucketStats}
+              disabled={loadingBuckets}
+              style={{ padding: '0.45rem 0.75rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <RefreshCw size={13} className={loadingBuckets ? 'animate-spin' : ''} /> Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmBucket({
+                id: 'all',
+                label: 'All Storage Buckets',
+                desc: 'Clear ALL binary files from the "students", "aadhar", and "receipts" buckets in Neon PostgreSQL? All student profiles, fee records, and complaints remain untouched.'
+              })}
+              disabled={Boolean(clearingBucket) || (bucketStats?.totalFiles ?? 0) === 0}
+              style={{
+                padding: '0.45rem 0.85rem',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                borderRadius: 10,
+                border: '1px solid rgba(239,68,68,0.35)',
+                background: 'rgba(239,68,68,0.1)',
+                color: 'var(--danger)',
+                cursor: (clearingBucket || (bucketStats?.totalFiles ?? 0) === 0) ? 'not-allowed' : 'pointer',
+                opacity: (clearingBucket || (bucketStats?.totalFiles ?? 0) === 0) ? 0.55 : 1,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6
+              }}
+            >
+              <Trash2 size={13} /> Clear All ({formatBytes(bucketStats?.totalBytes ?? 0)})
+            </button>
+          </div>
+        </div>
+
+        <div className="responsive-grid-2" style={{ gap: '0.875rem' }}>
+          {bucketItems.map(b => (
+            <div key={b.id} style={{ border: '1px solid var(--border-dim)', borderRadius: 14, padding: '1rem 1.15rem', background: 'var(--surface-3)', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}>{b.title}</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 2 }}>{b.subtitle}</div>
+                </div>
+                <span style={{ fontSize: '0.74rem', fontWeight: 800, color: b.color, background: 'rgba(128,128,128,0.1)', padding: '3px 9px', borderRadius: 999, whiteSpace: 'nowrap' }}>
+                  {formatBytes(b.bytes)}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto', paddingTop: '0.35rem', borderTop: '1px solid var(--border-dim)' }}>
+                <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                  {loadingBuckets ? 'Counting…' : `${b.count} file${b.count === 1 ? '' : 's'}`}
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(clearingBucket) || b.count === 0}
+                  onClick={() => setConfirmBucket({ id: b.id, label: b.title, desc: b.confirmDesc })}
+                  style={{
+                    padding: '5px 11px',
+                    borderRadius: 8,
+                    fontSize: '0.74rem',
+                    fontWeight: 700,
+                    border: '1px solid rgba(239,68,68,0.3)',
+                    background: 'rgba(239,68,68,0.08)',
+                    color: 'var(--danger)',
+                    cursor: (clearingBucket || b.count === 0) ? 'not-allowed' : 'pointer',
+                    opacity: (clearingBucket || b.count === 0) ? 0.45 : 1,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5
+                  }}
+                >
+                  <Trash2 size={12} /> {clearingBucket === b.id ? 'Clearing…' : 'Clear'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </SectionCard>
+
       <SectionCard title="Export Data" icon={Download}>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '1.25rem', lineHeight: 1.6 }}>
           Download a complete backup of your hostel data as JSON files. These can be used for record-keeping or data migration.
@@ -440,6 +611,27 @@ function DataTab() {
           <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Loading…</div>
         )}
       </SectionCard>
+
+      {confirmBucket && (
+        <Modal isOpen={true} onClose={() => setConfirmBucket(null)} title={`Clear ${confirmBucket.label}`}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: 12, padding: '0.875rem', fontSize: '0.84rem', color: 'var(--text-main)', lineHeight: 1.5 }}>
+              <AlertCircle size={18} color="var(--danger)" style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{confirmBucket.desc}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button type="button" className="secondary-btn" onClick={() => setConfirmBucket(null)}>Cancel</button>
+              <button
+                type="button"
+                onClick={() => handleClearBucket(confirmBucket.id)}
+                style={{ padding: '0.55rem 1rem', borderRadius: 10, border: 'none', background: 'var(--danger)', color: '#fff', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <Trash2 size={14} /> Confirm Clear
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
