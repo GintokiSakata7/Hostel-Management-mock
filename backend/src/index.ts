@@ -442,7 +442,8 @@ app.get('/api/settings', (req, res) => {
   // Never expose plaintext or hashed admin password
   const safe = { ...settings };
   delete safe.adminPassword;
-  res.json({ ...safe, hasAdminPassword: Boolean(settings.adminPassword) });
+  const effectiveSenderEmail = (settings.hostelEmail || process.env.EMAIL_ADDRESS || '').trim() || null;
+  res.json({ ...safe, effectiveSenderEmail, hasAdminPassword: Boolean(settings.adminPassword) });
 });
 
 app.put('/api/settings', async (req, res) => {
@@ -453,7 +454,8 @@ app.put('/api/settings', async (req, res) => {
     const updated = await saveSettings(prisma, body);
     const safe = { ...updated };
     delete safe.adminPassword;
-    res.json(safe);
+    const effectiveSenderEmail = (updated.hostelEmail || process.env.EMAIL_ADDRESS || '').trim() || null;
+    res.json({ ...safe, effectiveSenderEmail });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to save settings: ' + err.message });
   }

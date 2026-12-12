@@ -6,6 +6,7 @@ export interface AppSettings {
   adminName?: string;
   hostelPhone?: string;
   hostelEmail?: string;
+  effectiveSenderEmail?: string | null;
   hostelAddress?: string;
   upiId?: string;
   upiName?: string;

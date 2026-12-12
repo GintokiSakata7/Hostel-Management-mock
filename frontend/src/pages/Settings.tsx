@@ -635,9 +635,9 @@ export default function SettingsPage() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                     <div style={{ background: 'var(--surface-3)', border: '1px solid var(--border-dim)', borderRadius: 12, padding: '0.85rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                       <div>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: 2 }}>OTP Delivery Email</div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: 2 }}>Hostel / OTP Email</div>
                         <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)' }}>
-                          {settings.hostelEmail || 'System Admin Email'}
+                          {settings.hostelEmail || settings.effectiveSenderEmail || 'Configured Mailer'}
                         </div>
                       </div>
                       <CheckCircle2 size={16} color="var(--success)" style={{ flexShrink: 0 }} />
