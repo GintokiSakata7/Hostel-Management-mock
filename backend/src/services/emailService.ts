@@ -180,7 +180,7 @@ export async function sendEmail(
 }
 
 /**
- * Send fee reminder email with clear breakdown of amount and pending months
+ * Send fee reminder email with clear breakdown of amount, Telugu message, and optional Telugu voice note attachment
  */
 export async function sendFeeReminderEmail(
   to: string,
@@ -189,7 +189,13 @@ export async function sendFeeReminderEmail(
   dueDate: string,
   pendingMonthsCount?: number,
   pendingMonthsList?: string[],
-  hostelName?: string
+  hostelName?: string,
+  extra?: {
+    teluguText?: string;
+    parentName?: string | null;
+    upiId?: string | null;
+    voiceAttachment?: { filename: string; content: Buffer };
+  }
 ): Promise<{ success: boolean; error?: string }> {
   const hostel = hostelName || 'VMR Hostel';
   const amountFormatted = `₹${Number(amountDue).toLocaleString('en-IN')}`;
@@ -197,23 +203,43 @@ export async function sendFeeReminderEmail(
   const monthsStr = pendingMonthsList && pendingMonthsList.length > 0
     ? pendingMonthsList.join(', ')
     : '';
+  const greetingName = extra?.parentName?.trim()
+    ? `${extra.parentName.trim()} (Parent of ${studentName})`
+    : studentName;
 
-  const subject = `Fee Payment Reminder: ${amountFormatted} Outstanding - ${studentName} (${count} Month${count > 1 ? 's' : ''})`;
-  const text = `
-Dear ${studentName},
+  const subject = `Fee Payment Reminder (తెలుగు + Voice): ${amountFormatted} Outstanding - ${studentName}`;
+  const textParts = [
+    `Dear ${greetingName},`,
+    '',
+    ...(extra?.teluguText ? ['--- తెలుగు సందేశం (TELUGU REMINDER) ---', extra.teluguText, ''] : []),
+    `This is a payment reminder from ${hostel}.`,
+    '',
+    'OUTSTANDING FEE DETAILS:',
+    `- Student: ${studentName}`,
+    `- Total Remaining Balance Due: ${amountFormatted}`,
+    `- Overdue Duration: ${count} Month(s)${monthsStr ? ` (${monthsStr})` : ''}`,
+    `- Due Date: ${dueDate}`,
+    ...(extra?.upiId ? [`- Official UPI ID: ${extra.upiId}`] : []),
+    '',
+    ...(extra?.voiceAttachment ? [`Attached: ${extra.voiceAttachment.filename} (Telugu Voice Reminder MP3)`, ''] : []),
+    'Please clear the pending dues at the earliest. If already paid, please disregard this notice.',
+    '',
+    'Regards,',
+    `Management, ${hostel}`
+  ];
+  const text = textParts.join('\n');
 
-This is an automated payment reminder from ${hostel}.
-
-OUTSTANDING FEE DETAILS:
-- Total Remaining Balance Due: ${amountFormatted}
-- Overdue Duration: ${count} Month(s)${monthsStr ? ` (${monthsStr})` : ''}
-- Due Date: ${dueDate}
-
-Please clear your pending dues at the earliest. If you have already paid or have any questions, please contact the hostel office.
-
-Regards,
-Management, ${hostel}
-  `.trim();
+  const escapeHtml = (str: string) =>
+    str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const teluguHtmlBlock = extra?.teluguText
+    ? `
+      <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-left: 4px solid #16a34a; border-radius: 10px; padding: 16px; margin: 18px 0;">
+        <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #15803d; margin-bottom: 8px;">
+          తెలుగు సందేశం · Telugu Parent Reminder${extra.voiceAttachment ? ' (🎙️ Voice Note MP3 Attached)' : ''}
+        </div>
+        <div style="font-size: 14px; line-height: 1.7; color: #1e293b; white-space: pre-line;">${escapeHtml(extra.teluguText)}</div>
+      </div>`
+    : '';
 
   const html = `
 <!DOCTYPE html>
@@ -223,43 +249,45 @@ Management, ${hostel}
   <title>Fee Payment Reminder</title>
 </head>
 <body style="margin: 0; padding: 24px; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
-  <div style="max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.05);">
+  <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.05);">
     <div style="background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%); padding: 24px; text-align: center; color: #ffffff;">
-      <div style="font-size: 12px; font-weight: 700; color: #f97316; letter-spacing: 1.5px; text-transform: uppercase;">${hostel.toUpperCase()}</div>
+      <div style="font-size: 12px; font-weight: 700; color: #f97316; letter-spacing: 1.5px; text-transform: uppercase;">${escapeHtml(hostel.toUpperCase())}</div>
       <h2 style="margin: 6px 0 0; font-size: 20px;">Fee Payment Reminder</h2>
     </div>
     <div style="padding: 24px;">
-      <p style="margin-top: 0; font-size: 15px;">Dear <strong>${studentName}</strong>,</p>
-      <p style="font-size: 14px; line-height: 1.6; color: #475569;">
-        This is a friendly reminder that you have an outstanding hostel fee balance. Please find your fee summary below:
-      </p>
-
+      <p style="margin-top: 0; font-size: 15px;">Dear <strong>${escapeHtml(greetingName)}</strong>,</p>
+      ${teluguHtmlBlock}
       <div style="background-color: #fff7ed; border: 1px solid #fed7aa; border-radius: 10px; padding: 18px; margin: 20px 0;">
         <div style="margin-bottom: 10px;">
           <span style="font-size: 13px; color: #9a3412;">Total Outstanding Balance:</span><br/>
           <span style="font-size: 24px; font-weight: 800; color: #ea580c;">${amountFormatted}</span>
         </div>
         <div style="font-size: 13px; color: #7c2d12; margin-bottom: 6px;">
-          <strong>Overdue Period:</strong> ${count} Month(s)${monthsStr ? ` (${monthsStr})` : ''}
+          <strong>Student:</strong> ${escapeHtml(studentName)}
+        </div>
+        <div style="font-size: 13px; color: #7c2d12; margin-bottom: 6px;">
+          <strong>Overdue Period:</strong> ${count} Month(s)${monthsStr ? ` (${escapeHtml(monthsStr)})` : ''}
         </div>
         <div style="font-size: 13px; color: #7c2d12;">
-          <strong>Due Date:</strong> ${dueDate}
+          <strong>Due Date:</strong> ${escapeHtml(dueDate)}
         </div>
+        ${extra?.upiId ? `<div style="font-size: 13px; color: #7c2d12; margin-top: 6px;"><strong>UPI ID:</strong> ${escapeHtml(extra.upiId)}</div>` : ''}
       </div>
 
       <p style="font-size: 13px; color: #64748b; line-height: 1.5;">
-        Please make the payment through the hostel office or official UPI channel. If you have already paid recently, please disregard this notice.
+        ${extra?.voiceAttachment ? '🎙️ A short <strong>Telugu voice note (.mp3)</strong> is attached to this email for convenience. ' : ''}Please make the payment through the hostel office or official UPI channel. If already paid recently, please disregard this notice.
       </p>
     </div>
     <div style="background: #f8fafc; padding: 16px; border-top: 1px solid #e2e8f0; text-align: center; font-size: 12px; color: #94a3b8;">
-      Hostel Administration · ${hostel}
+      Hostel Administration · ${escapeHtml(hostel)}
     </div>
   </div>
 </body>
 </html>
   `.trim();
 
-  return sendEmail(to, subject, text, html);
+  const attachments = extra?.voiceAttachment ? [extra.voiceAttachment] : undefined;
+  return sendEmail(to, subject, text, html, attachments);
 }
 
 export interface PaymentReceiptEmailPayload {

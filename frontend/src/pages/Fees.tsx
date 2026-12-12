@@ -3,6 +3,7 @@ import {
   TrendingUp, TrendingDown, Clock, CheckCircle2, XCircle, IndianRupee, Calendar, Search, Printer, Banknote, Smartphone, Send, MessageSquare, PhoneCall, FileText, Mail
 } from 'lucide-react';
 import Modal from '../components/Modal';
+import ParentReminderModal from '../components/ParentReminderModal';
 import { useToast } from '../components/ToastContext';
 import { useSettings } from '../components/SettingsContext';
 import { useBuilding } from '../components/BuildingContext';
@@ -522,7 +523,7 @@ export default function Fees() {
   const [payingStudent, setPayingStudent] = useState<any>(null);
   const [viewingReceipt, setViewingReceipt] = useState<any>(null);
   const [triggeringReminders, setTriggeringReminders] = useState(false);
-  const [sendingReminderId, setSendingReminderId] = useState<string | null>(null);
+  const [reminderStudent, setReminderStudent] = useState<{ id: string; name: string } | null>(null);
   const [reminderModalData, setReminderModalData] = useState<any>(null);
   const [serialSearch, setSerialSearch] = useState('');
 
@@ -536,30 +537,10 @@ export default function Fees() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  const handleSendIndividualReminder = async (student: any) => {
+  const handleSendIndividualReminder = (student: any) => {
     const studentId = student.studentId || student.dbId || student.id;
     if (!studentId) return;
-    setSendingReminderId(studentId);
-    try {
-      const res = await fetch(`/api/reminders/student/${studentId}`, { method: 'POST' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast(`✉️ Fee reminder invoice emailed to ${student.name}!`, 'success');
-        setReminderModalData({
-          monthLabel: MONTHS.find(m => m.value === selectedMonth)?.label || selectedMonth,
-          totalPendingCount: 1,
-          totalPendingAmount: data.result.totalAmount,
-          summaryMessage: `Personal fee reminder successfully delivered to ${student.name}.`,
-          results: [data.result]
-        });
-      } else {
-        showToast(data.message || data.error || 'Failed to send reminder', 'error');
-      }
-    } catch (err: any) {
-      showToast(`Error: ${err.message}`, 'error');
-    } finally {
-      setSendingReminderId(null);
-    }
+    setReminderStudent({ id: studentId, name: student.name });
   };
 
   const handleSendReminders = async () => {
@@ -674,7 +655,7 @@ export default function Fees() {
             onClick={handleSendReminders}
             style={{ gap: '8px' }}>
             {triggeringReminders ? <Clock size={16} className="animate-spin" /> : <Send size={16} />}
-            {triggeringReminders ? 'Sending Reminders…' : isMobile ? 'Send Reminders' : 'Send Fee Reminders Now (7 PM IST)'}
+            {triggeringReminders ? 'Sending Reminders…' : isMobile ? 'Send Reminders' : 'Send Parent Reminders (Telugu + Voice)'}
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--surface-input)', border: '1px solid var(--border-light)', borderRadius: 10, padding: '8px 12px' }}>
             <Calendar size={16} color="var(--primary)" />
@@ -688,10 +669,10 @@ export default function Fees() {
 
       {/* Fee Reminder Results Modal */}
       {reminderModalData && (
-        <Modal isOpen onClose={() => setReminderModalData(null)} title="Automated Fee Reminders Dispatch Report">
+        <Modal isOpen onClose={() => setReminderModalData(null)} title="Manual Parent Fee Reminders Report">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div style={{ background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.2)', borderRadius: 12, padding: '12px 16px' }}>
-              <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--primary)' }}>📢 Fee Reminders Summary ({reminderModalData.monthLabel})</div>
+              <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--primary)' }}>📢 Parent Fee Reminders ({reminderModalData.monthLabel})</div>
               <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: 4 }}>
                 {reminderModalData.summaryMessage}
               </div>
@@ -708,19 +689,28 @@ export default function Fees() {
                   </div>
                   
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: 4, color: 'var(--text-muted)', fontSize: '0.75rem' }}>
-                    <span>📞 {r.phone}</span>
-                    <span>•</span>
-                    <span>🗓️ Due Day: <strong>{r.dueDayLabel || '10th'}</strong> of every month</span>
+                    <span>👨‍👩‍👧 Parent: {r.parentPhone || 'N/A'}</span>
                     <span>•</span>
                     <span style={{ color: r.pendingMonthsCount > 1 ? '#f87171' : 'var(--text-muted)' }}>
                       Backlog: <strong>{r.pendingMonthsCount || 1} Month(s)</strong> {r.pendingMonthsList ? `(${r.pendingMonthsList.join(', ')})` : ''}
                     </span>
                   </div>
 
-                  <div style={{ display: 'flex', gap: '12px', marginTop: 8, fontSize: '0.75rem', paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginTop: 8, fontSize: '0.75rem', paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.05)' }}>
                     <span style={{ color: '#38bdf8', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <Mail size={12} /> Fee Invoice Emailed: <strong style={{ color: r.emailStatus === 'FAILED' ? '#ef4444' : '#4ade80' }}>{r.emailStatus || 'SENT'}</strong>
+                      <Mail size={12} /> Email{r.voiceAttached ? ' + Telugu MP3' : ''}: <strong style={{ color: r.emailStatus === 'FAILED' ? '#ef4444' : r.emailStatus === 'SKIPPED' ? 'var(--warning)' : '#4ade80' }}>{r.emailStatus || 'SENT'}</strong>
+                      {r.emailRecipient ? ` (${r.emailRecipient})` : ''}
                     </span>
+                    {r.whatsappParentUrl && (
+                      <a
+                        href={r.whatsappParentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: '#22c55e', fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      >
+                        <MessageSquare size={12} /> WhatsApp Parent
+                      </a>
+                    )}
                   </div>
                 </div>
               ))}
@@ -731,6 +721,14 @@ export default function Fees() {
             </div>
           </div>
         </Modal>
+      )}
+
+      {reminderStudent && (
+        <ParentReminderModal
+          studentId={reminderStudent.id}
+          studentName={reminderStudent.name}
+          onClose={() => setReminderStudent(null)}
+        />
       )}
 
       {/* Stats row */}
@@ -886,11 +884,10 @@ export default function Fees() {
                     {s.feeStatus === 'Pending' && (
                       <button
                         className="icon-btn-small"
-                        title={`Send Personal Reminder to ${s.name}`}
-                        disabled={sendingReminderId === s.studentId}
+                        title={`Send Telugu Fee Reminder to ${s.name}'s parent`}
                         onClick={() => handleSendIndividualReminder(s)}
                       >
-                        {sendingReminderId === s.studentId ? <Clock size={13} className="animate-spin" /> : <Send size={13} />}
+                        <Send size={13} />
                       </button>
                     )}
 

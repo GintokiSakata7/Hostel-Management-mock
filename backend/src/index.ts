@@ -17,7 +17,15 @@ import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
-import { initReminderScheduler, executeFeeReminderDispatch, executeSingleStudentReminder, getReminderScheduleSettings, updateReminderScheduleTime } from './services/reminderScheduler';
+import {
+  initReminderScheduler,
+  executeFeeReminderDispatch,
+  executeSingleStudentReminder,
+  getStudentReminderPreview,
+  generateStudentTeluguVoiceNote,
+  getReminderScheduleSettings,
+  updateReminderScheduleTime
+} from './services/reminderScheduler';
 import { calculateStudentDueStatus, getStudentMonthFeeStatus, computeStudentBillingLedger, getMonthlyFeeForMonth, resolveInitialLedgerSnapshot, getOrdinal, formatMonthLabel, getCycleForMonth, toMonthString } from './services/billingHelper';
 import { generateFeeReceiptPDFBuffer } from './services/pdfService';
 import { sendPaymentReceiptEmail, sendEmail } from './services/emailService';
@@ -742,6 +750,7 @@ app.get('/api/students', async (req, res) => {
       phone: s.phone,
       parentName: s.parentName,
       parentPhone: s.parentPhone,
+      parentEmail: (s as any).parentEmail || null,
       parentRelationship: s.parentRelationship,
       parentAltPhone: s.parentAltPhone,
       parentAddress: s.parentAddress,
@@ -804,7 +813,7 @@ app.post('/api/students', async (req, res) => {
       name, gender, dob, email, photoUrl,
       course, branch, year, rollNumber,
       dateOfJoining, aadhar, aadharCardUrl, studentIdCardUrl, phone,
-      parentName, parentPhone, parentRelationship, parentAltPhone, parentAddress,
+      parentName, parentPhone, parentEmail, parentRelationship, parentAltPhone, parentAddress,
       emergencyName, emergencyPhone, emergencyRelationship,
       state, address, pincode, securityDeposit, feeStatus, status,
       isOnNotice, noticeVacateDate, noticeReason,
@@ -849,7 +858,9 @@ app.post('/api/students', async (req, res) => {
         aadharCardUrl: aadharCardUrl || undefined,
         studentIdCardUrl: studentIdCardUrl || undefined,
         phone,
-        parentName, parentPhone, parentRelationship, parentAltPhone, parentAddress,
+        parentName, parentPhone,
+        parentEmail: parentEmail || undefined,
+        parentRelationship, parentAltPhone, parentAddress,
         emergencyName, emergencyPhone, emergencyRelationship,
         state, address, pincode,
         securityDeposit: securityDeposit !== undefined && securityDeposit !== null && securityDeposit !== '' ? Number(securityDeposit) : undefined,
@@ -878,7 +889,7 @@ app.put('/api/students/:id', async (req, res) => {
       name, gender, dob, email, photoUrl,
       course, branch, year, rollNumber,
       dateOfJoining, aadhar, aadharCardUrl, studentIdCardUrl, phone,
-      parentName, parentPhone, parentRelationship, parentAltPhone, parentAddress,
+      parentName, parentPhone, parentEmail, parentRelationship, parentAltPhone, parentAddress,
       emergencyName, emergencyPhone, emergencyRelationship,
       state, address, pincode, securityDeposit, feeStatus, status,
       isOnNotice, noticeVacateDate, noticeReason,
@@ -893,7 +904,9 @@ app.put('/api/students/:id', async (req, res) => {
       aadharCardUrl: aadharCardUrl !== undefined ? (aadharCardUrl || null) : undefined,
       studentIdCardUrl: studentIdCardUrl !== undefined ? (studentIdCardUrl || null) : undefined,
       phone,
-      parentName, parentPhone, parentRelationship, parentAltPhone, parentAddress,
+      parentName, parentPhone,
+      parentEmail: parentEmail !== undefined ? (parentEmail || null) : undefined,
+      parentRelationship, parentAltPhone, parentAddress,
       emergencyName, emergencyPhone, emergencyRelationship,
       state, address, pincode,
       securityDeposit: securityDeposit !== undefined && securityDeposit !== null && securityDeposit !== '' ? Number(securityDeposit) : undefined,
@@ -2387,11 +2400,45 @@ app.post('/api/reminders/trigger', async (req, res) => {
   }
 });
 
-// Individual Student Reminder endpoint
+// Individual Student / Parent Reminder Preview (Telugu text + Voice Note URL + WhatsApp links)
+app.get('/api/reminders/student/:studentId/preview', async (req, res) => {
+  try {
+    const studentId = String(req.params.studentId);
+    const result = await getStudentReminderPreview(studentId);
+    if (!result.success) {
+      const statusCode = result.message?.includes('not found') ? 404 : 400;
+      return res.status(statusCode).json(result);
+    }
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Stream Telugu TTS MP3 Voice Note for an overdue student
+app.get('/api/reminders/student/:studentId/voice', async (req, res) => {
+  try {
+    const studentId = String(req.params.studentId);
+    const voice = await generateStudentTeluguVoiceNote(studentId);
+    if (!voice.success || !voice.buffer) {
+      return res.status(400).json({ success: false, error: voice.message || 'Voice note unavailable' });
+    }
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Disposition', `inline; filename="${voice.fileName || 'Fee_Reminder_Telugu.mp3'}"`);
+    res.setHeader('Cache-Control', 'private, max-age=900');
+    res.send(voice.buffer);
+  } catch (err: any) {
+    console.error('Telugu voice generation failed:', err);
+    res.status(500).json({ success: false, error: err.message || 'Failed to generate Telugu voice note' });
+  }
+});
+
+// Individual Student / Parent Manual Reminder Dispatch (Email with Telugu text + MP3 voice note)
 app.post('/api/reminders/student/:studentId', async (req, res) => {
   try {
-    const { studentId } = req.params;
-    const result = await executeSingleStudentReminder(studentId);
+    const studentId = String(req.params.studentId);
+    const { customText, recipientEmail, includeVoice } = req.body || {};
+    const result = await executeSingleStudentReminder(studentId, { customText, recipientEmail, includeVoice });
     if (!result.success) {
       const statusCode = result.message?.includes('not found') ? 404 : 502;
       return res.status(statusCode).json(result);
@@ -2404,11 +2451,11 @@ app.post('/api/reminders/student/:studentId', async (req, res) => {
 
 app.post('/api/reminders/send-individual', async (req, res) => {
   try {
-    const { studentId } = req.body;
+    const { studentId, customText, recipientEmail, includeVoice } = req.body || {};
     if (!studentId) {
       return res.status(400).json({ success: false, error: 'studentId is required' });
     }
-    const result = await executeSingleStudentReminder(studentId);
+    const result = await executeSingleStudentReminder(studentId, { customText, recipientEmail, includeVoice });
     if (!result.success) {
       const statusCode = result.message?.includes('not found') ? 404 : 502;
       return res.status(statusCode).json(result);
