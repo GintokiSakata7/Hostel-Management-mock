@@ -1184,6 +1184,36 @@ select option[value=""],
   border-color: rgba(15, 23, 42, 0.25) !important;
 }
 
+.upcoming-due-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  border-radius: 6px;
+  cursor: pointer;
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.upcoming-due-pill:hover {
+  background: rgba(56, 189, 248, 0.24);
+}
+
+.light-theme .upcoming-due-pill {
+  background: #e0f2fe !important;
+  color: #0369a1 !important;
+  border-color: rgba(2, 132, 199, 0.35) !important;
+}
+
+.light-theme .upcoming-due-pill:hover {
+  background: #bae6fd !important;
+}
+
 /* Light Theme Typography & Content Contrast */
 .light-theme h1,
 .light-theme h2,

@@ -104,9 +104,12 @@ function BedRow({
                 Joined later
               </span>
             ) : isUpcoming ? (
-              <button className="primary-btn" onClick={onPay}
+              <button
+                type="button"
+                className="upcoming-due-pill"
+                onClick={onPay}
                 title={bed.cycleLabel ? `Cycle: ${bed.cycleLabel}` : undefined}
-                style={{ padding: '3px 8px', fontSize: '0.65rem', borderRadius: 6, minHeight: 0, gap: '3px', background: 'rgba(56,189,248,0.15)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)', boxShadow: 'none' }}>
+              >
                 <Clock size={10} /> {bed.dueDayLabel ? `Due ${bed.dueDayLabel}` : 'Pay'}
               </button>
             ) : (

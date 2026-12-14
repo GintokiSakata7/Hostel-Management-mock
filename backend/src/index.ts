@@ -91,8 +91,23 @@ app.get('/', (_req, res) => {
   res.json({ success: true, message: 'Majin Hostel Backend API is live & running' });
 });
 
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', uptime: process.uptime(), timestamp: new Date().toISOString() });
+app.get(['/health', '/api/health'], async (_req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.status(200).json({
+      status: 'ok',
+      db: 'connected',
+      uptime: Math.round(process.uptime()),
+      timestamp: new Date().toISOString()
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      status: 'error',
+      db: 'disconnected',
+      error: err?.message || 'Database check failed',
+      timestamp: new Date().toISOString()
+    });
+  }
 });
 
 const ALLOWED_BUCKET_MIME_TYPES = new Set([
@@ -1472,7 +1487,7 @@ app.get('/api/rooms/:buildingId', async (req, res) => {
           advanceCredit: dueStatus.advanceCredit || 0,
           securityDeposit: Number((b.student as any).securityDeposit) || 0,
           cycleLabel: monthStatus.cycleLabel,
-          dueDayLabel: monthStatus.cycleDueDay ? `${monthStatus.cycleDueDay}th` : null,
+          dueDayLabel: monthStatus.cycleDueDay ? getOrdinal(monthStatus.cycleDueDay) : null,
           hasArrears: monthStatus.hasAccumulatedArrears,
           arrearsCount: monthStatus.pendingMonthsCount,
           totalPendingAmount: dueStatus.totalPendingAmount,
