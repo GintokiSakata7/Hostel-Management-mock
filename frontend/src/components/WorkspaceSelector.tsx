@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Building2, ChevronDown, Check, Plus, Globe } from 'lucide-react';
-import { useBuilding } from './BuildingContext';
+import { Building2, ChevronDown, Check, Plus, Globe, Trash2 } from 'lucide-react';
+import { useBuilding, type Building } from './BuildingContext';
 import { useToast } from './ToastContext';
 import Modal from './Modal';
 
 export default function WorkspaceSelector() {
   const { selectedBuildingId, setSelectedBuildingId, buildings, activeBuildingName, fetchBuildings } = useBuilding();
-  const { showToast } = useToast();
+  const { showToast, confirmAction } = useToast();
   const [open, setOpen] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newBuildingName, setNewBuildingName] = useState('');
@@ -47,6 +47,39 @@ export default function WorkspaceSelector() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDeleteBuilding = (e: React.MouseEvent, building: Building) => {
+    e.stopPropagation();
+    const occupied = Math.max(0, (building.totalBeds ?? 0) - (building.availableBeds ?? 0));
+    if (occupied > 0) {
+      showToast(
+        `Cannot delete "${building.name}" while ${occupied} bed(s) are occupied. Vacate or transfer residents first.`,
+        'error'
+      );
+      return;
+    }
+    setOpen(false);
+    confirmAction({
+      title: 'Delete Building',
+      message: `Permanently delete "${building.name}" along with its ${building.totalRooms ?? 0} room(s) and ${building.totalBeds ?? 0} empty bed(s)? This cannot be undone.`,
+      confirmText: 'Delete Building',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/buildings/${building.id}`, { method: 'DELETE' });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            showToast(`Building "${building.name}" deleted`, 'success');
+            await fetchBuildings();
+          } else {
+            showToast(data.error || 'Failed to delete building', 'error');
+          }
+        } catch (err: any) {
+          showToast('Error: ' + err.message, 'error');
+        }
+      }
+    });
   };
 
   const renderBuildingList = () => (
@@ -122,7 +155,29 @@ export default function WorkspaceSelector() {
                   )}
                 </div>
               </div>
-              {isSelected && <Check size={18} />}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                {isSelected && <Check size={16} />}
+                <button
+                  type="button"
+                  onClick={(e) => handleDeleteBuilding(e, b)}
+                  title={`Delete ${b.name}`}
+                  style={{
+                    background: 'rgba(239,68,68,0.08)',
+                    border: '1px solid rgba(239,68,68,0.2)',
+                    color: '#ef4444',
+                    width: 28,
+                    height: 28,
+                    borderRadius: 8,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    opacity: (b.totalBeds ?? 0) - (b.availableBeds ?? 0) > 0 ? 0.45 : 0.9
+                  }}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
             </div>
           );
         })}

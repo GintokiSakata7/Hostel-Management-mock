@@ -7,6 +7,7 @@ interface EditBuildingModalProps {
   rooms: any[];
   onClose: () => void;
   onSuccess: () => void;
+  onDeleted?: () => void;
 }
 
 const BED_PRESETS = [1, 2, 3, 4, 5, 6];
@@ -39,7 +40,8 @@ export default function EditBuildingModal({
   building,
   rooms,
   onClose,
-  onSuccess
+  onSuccess,
+  onDeleted
 }: EditBuildingModalProps) {
   const { showToast, confirmAction } = useToast();
   const [isMobile, setIsMobile] = useState(
@@ -242,6 +244,42 @@ export default function EditBuildingModal({
     });
   };
 
+  const handleDeleteBuilding = () => {
+    if (!building) return;
+    if (totalOccupied > 0) {
+      showToast(
+        `Cannot delete "${building.name}" while ${totalOccupied} bed(s) are occupied. Vacate or transfer residents first.`,
+        'error'
+      );
+      return;
+    }
+    confirmAction({
+      title: 'Delete Building',
+      message: `Permanently delete "${building.name}" along with its ${rooms.length} room(s) and ${totalBeds} empty bed(s)? This cannot be undone.`,
+      confirmText: 'Delete Building',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/buildings/${building.id}`, { method: 'DELETE' });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            showToast(`Building "${building.name}" deleted`, 'success');
+            if (onDeleted) {
+              onDeleted();
+            } else {
+              onSuccess();
+              onClose();
+            }
+          } else {
+            showToast(data.error || 'Failed to delete building', 'error');
+          }
+        } catch (e: any) {
+          showToast('Error: ' + e.message, 'error');
+        }
+      }
+    });
+  };
+
   return (
     <div className="edit-building-overlay" onClick={onClose}>
       <div className="edit-building-container" onClick={e => e.stopPropagation()}>
@@ -369,6 +407,28 @@ export default function EditBuildingModal({
                       }}
                     >
                       <Pencil size={11} /> Rename
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteBuilding}
+                      title={totalOccupied > 0 ? `Vacate ${totalOccupied} occupied bed(s) before deleting` : 'Delete Building'}
+                      style={{
+                        background: 'rgba(239,68,68,0.1)',
+                        border: '1px solid rgba(239,68,68,0.28)',
+                        color: '#ef4444',
+                        padding: isMobile ? '4px 8px' : '3px 9px',
+                        borderRadius: 8,
+                        fontSize: '0.7rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        flexShrink: 0,
+                        opacity: totalOccupied > 0 ? 0.6 : 1
+                      }}
+                    >
+                      <Trash2 size={11} />{!isMobile && ' Delete'}
                     </button>
                   </div>
                   <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 2 }}>

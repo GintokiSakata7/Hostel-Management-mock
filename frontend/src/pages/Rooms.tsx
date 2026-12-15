@@ -1585,6 +1585,10 @@ export default function Rooms() {
           rooms={rooms}
           onClose={() => setShowEditLayoutModal(false)}
           onSuccess={handleRefresh}
+          onDeleted={() => {
+            setShowEditLayoutModal(false);
+            handleRefresh();
+          }}
         />
       )}
     </div>

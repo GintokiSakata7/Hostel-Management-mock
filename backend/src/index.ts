@@ -2475,24 +2475,39 @@ app.put('/api/complaints/:id/status', async (req, res) => {
 
 
 // ─── BUILDING MANAGEMENT ─────────────────────────────────────────────────────
-// Delete a building (cascade: delete rooms and beds inside)
+// Delete a building (only when no active residents occupy its beds)
 app.delete('/api/buildings/:id', async (req, res) => {
   const { id } = req.params;
   try {
-    // First get all room ids
-    const rooms = await prisma.room.findMany({ where: { buildingId: id }, include: { beds: true } });
-    for (const room of rooms) {
-      for (const bed of room.beds) {
-        // Unallocate students
-        if (bed.studentId) {
-          await prisma.bed.update({ where: { id: bed.id }, data: { studentId: null, status: 'available' } });
-        }
-      }
-      await prisma.bed.deleteMany({ where: { roomId: room.id } });
-      await prisma.room.delete({ where: { id: room.id } });
+    const building = await prisma.building.findUnique({
+      where: { id },
+      include: { rooms: { include: { beds: true } } }
+    });
+    if (!building) {
+      return res.status(404).json({ error: 'Building not found' });
     }
-    await prisma.building.delete({ where: { id } });
-    res.json({ success: true });
+
+    const occupiedCount = building.rooms.reduce(
+      (sum, room) => sum + room.beds.filter(b => b.status === 'occupied' || Boolean(b.studentId)).length,
+      0
+    );
+    if (occupiedCount > 0) {
+      return res.status(400).json({
+        error: `Cannot delete "${building.name}". It currently has ${occupiedCount} occupied bed(s). Please vacate or transfer those residents first.`
+      });
+    }
+
+    const roomIds = building.rooms.map(r => r.id);
+    await prisma.$transaction(async (tx) => {
+      if (roomIds.length > 0) {
+        await tx.bed.deleteMany({ where: { roomId: { in: roomIds } } });
+        await tx.room.deleteMany({ where: { buildingId: id } });
+      }
+      await tx.building.delete({ where: { id } });
+    });
+
+    invalidateFinanceCache();
+    res.json({ success: true, message: `Building "${building.name}" deleted successfully` });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
