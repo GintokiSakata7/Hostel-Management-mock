@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { Printer, Search, Calendar, Users, Building, CreditCard, AlertCircle, FileText, Download } from 'lucide-react';
 import { useSettings } from '../components/SettingsContext';
 import { useBuilding } from '../components/BuildingContext';
+import { useToast } from '../components/ToastContext';
+import { downloadExportReport, type ExportResource } from '../utils/authSession';
 
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => {
@@ -445,33 +447,45 @@ const TABS = [
 ];
 
 export default function Reports() {
+  const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState('students');
   const isMobile = useIsMobile();
+
+  const triggerExport = async (resource: ExportResource, filename: string) => {
+    try {
+      await downloadExportReport(resource, 'csv', filename);
+      showToast(`Downloaded ${filename}`, 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Export failed', 'error');
+    }
+  };
 
   return (
     <div className="animate-fade-in">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <h1 className="page-title" style={{ margin: '0 0 4px 0' }}>System Reports</h1>
-          <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.875rem' }}>Filter, search, print reports, or download raw data backups</p>
+          <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.875rem' }}>Filter, search, print reports, or download CSV / JSON backups</p>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button
-            className="ghost-btn"
-            style={{ fontSize: '0.78rem', padding: '6px 12px', border: '1px solid var(--border-dim)', display: 'flex', alignItems: 'center', gap: '6px' }}
-            onClick={() => window.open('/api/export/students', '_blank')}
-            title="Export all student records as JSON"
-          >
-            <Download size={14} /> Export Students JSON
-          </button>
-          <button
-            className="ghost-btn"
-            style={{ fontSize: '0.78rem', padding: '6px 12px', border: '1px solid var(--border-dim)', display: 'flex', alignItems: 'center', gap: '6px' }}
-            onClick={() => window.open('/api/export/fees', '_blank')}
-            title="Export all fee transaction records as JSON"
-          >
-            <Download size={14} /> Export Fees JSON
-          </button>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {(
+            [
+              { label: 'Students CSV', resource: 'students' as ExportResource, file: 'vmr-students.csv' },
+              { label: 'Fees CSV', resource: 'fees' as ExportResource, file: 'vmr-fees.csv' },
+              { label: 'Pending Dues CSV', resource: 'dues' as ExportResource, file: 'vmr-pending-dues.csv' },
+              { label: 'Expenses CSV', resource: 'expenses' as ExportResource, file: 'vmr-expenses.csv' },
+            ]
+          ).map(item => (
+            <button
+              key={item.file}
+              type="button"
+              className="ghost-btn"
+              style={{ fontSize: '0.78rem', padding: '6px 12px', border: '1px solid var(--border-dim)', display: 'flex', alignItems: 'center', gap: '6px' }}
+              onClick={() => triggerExport(item.resource, item.file)}
+            >
+              <Download size={14} /> {item.label}
+            </button>
+          ))}
         </div>
       </div>
 

@@ -1,14 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { Building2, ChevronDown, Check, Plus, Globe } from 'lucide-react';
-import { useBuilding } from './BuildingContext';
+import { Building2, ChevronDown, Check, Plus, Globe, Trash2 } from 'lucide-react';
+import { useBuilding, type Building } from './BuildingContext';
 import { useToast } from './ToastContext';
 import Modal from './Modal';
+import DeleteBuildingModal from './DeleteBuildingModal';
 
 export default function WorkspaceSelector() {
   const { selectedBuildingId, setSelectedBuildingId, buildings, activeBuildingName, fetchBuildings } = useBuilding();
   const { showToast } = useToast();
   const [open, setOpen] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [deletingBuilding, setDeletingBuilding] = useState<Building | null>(null);
   const [newBuildingName, setNewBuildingName] = useState('');
   const [saving, setSaving] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -30,8 +32,12 @@ export default function WorkspaceSelector() {
         body: JSON.stringify({ name: newBuildingName.trim() })
       });
       if (res.ok) {
+        const created = await res.json();
         showToast('New building workspace added successfully!', 'success');
         await fetchBuildings();
+        if (created?.id) {
+          setSelectedBuildingId(created.id);
+        }
         setShowAddModal(false);
         setNewBuildingName('');
       } else {
@@ -43,6 +49,20 @@ export default function WorkspaceSelector() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDeleteBuilding = (e: React.MouseEvent, building: Building) => {
+    e.stopPropagation();
+    const occupied = Math.max(0, (building.totalBeds ?? 0) - (building.availableBeds ?? 0));
+    if (occupied > 0) {
+      showToast(
+        `Cannot delete "${building.name}" while ${occupied} bed(s) are occupied. Vacate or transfer residents first.`,
+        'error'
+      );
+      return;
+    }
+    setOpen(false);
+    setDeletingBuilding(building);
   };
 
   const renderBuildingList = () => (
@@ -64,7 +84,7 @@ export default function WorkspaceSelector() {
           padding: '12px 14px',
           borderRadius: '12px',
           cursor: 'pointer',
-          background: selectedBuildingId === 'all' ? 'rgba(249,115,22,0.18)' : 'rgba(255,255,255,0.03)',
+          background: selectedBuildingId === 'all' ? 'rgba(249,115,22,0.14)' : 'var(--surface-3)',
           color: selectedBuildingId === 'all' ? 'var(--primary)' : 'var(--text-main)',
           fontSize: '0.88rem',
           fontWeight: selectedBuildingId === 'all' ? 700 : 500,
@@ -100,7 +120,7 @@ export default function WorkspaceSelector() {
                 padding: '12px 14px',
                 borderRadius: '12px',
                 cursor: 'pointer',
-                background: isSelected ? 'rgba(249,115,22,0.18)' : 'rgba(255,255,255,0.02)',
+                background: isSelected ? 'rgba(249,115,22,0.14)' : 'var(--surface-3)',
                 color: isSelected ? 'var(--primary)' : 'var(--text-main)',
                 fontSize: '0.88rem',
                 fontWeight: isSelected ? 700 : 500,
@@ -118,13 +138,35 @@ export default function WorkspaceSelector() {
                   )}
                 </div>
               </div>
-              {isSelected && <Check size={18} />}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                {isSelected && <Check size={16} />}
+                <button
+                  type="button"
+                  onClick={(e) => handleDeleteBuilding(e, b)}
+                  title={`Delete ${b.name}`}
+                  style={{
+                    background: 'rgba(239,68,68,0.08)',
+                    border: '1px solid rgba(239,68,68,0.2)',
+                    color: '#ef4444',
+                    width: 28,
+                    height: 28,
+                    borderRadius: 8,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    opacity: (b.totalBeds ?? 0) - (b.availableBeds ?? 0) > 0 ? 0.45 : 0.9
+                  }}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
             </div>
           );
         })}
       </div>
 
-      <div style={{ height: '1px', background: 'rgba(255,255,255,0.08)', margin: '8px 0' }} />
+      <div style={{ height: '1px', background: 'var(--border-dim)', margin: '8px 0' }} />
 
       {/* Add Building Option */}
       <div
@@ -200,12 +242,12 @@ export default function WorkspaceSelector() {
                 left: 0,
                 marginTop: '6px',
                 width: '280px',
-                background: 'rgba(18, 22, 34, 0.98)',
+                background: 'var(--modal-bg)',
                 backdropFilter: 'blur(20px)',
                 WebkitBackdropFilter: 'blur(20px)',
-                border: '1px solid rgba(255, 255, 255, 0.15)',
+                border: '1px solid var(--border-light)',
                 borderRadius: '16px',
-                boxShadow: '0 20px 40px rgba(0,0,0,0.7)',
+                boxShadow: 'var(--modal-shadow)',
                 padding: '10px',
                 zIndex: 3000,
                 animation: 'fadeIn 0.15s ease-out'
@@ -249,6 +291,25 @@ export default function WorkspaceSelector() {
           </form>
         </Modal>
       )}
+      {/* Delete Building Confirmation + Email OTP Modal */}
+      <DeleteBuildingModal
+        building={
+          deletingBuilding
+            ? {
+                id: deletingBuilding.id,
+                name: deletingBuilding.name,
+                roomCount: deletingBuilding.totalRooms ?? 0,
+                bedCount: deletingBuilding.totalBeds ?? 0,
+                occupiedCount: Math.max(0, (deletingBuilding.totalBeds ?? 0) - (deletingBuilding.availableBeds ?? 0))
+              }
+            : null
+        }
+        onClose={() => setDeletingBuilding(null)}
+        onDeleted={async () => {
+          setDeletingBuilding(null);
+          await fetchBuildings();
+        }}
+      />
     </>
   );
 }

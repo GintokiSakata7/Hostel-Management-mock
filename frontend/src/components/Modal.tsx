@@ -8,9 +8,10 @@ interface ModalProps {
   children: React.ReactNode;
   maxWidth?: string;
   alignTopOnMobile?: boolean;
+  zIndex?: number;
 }
 
-export default function Modal({ isOpen, onClose, title, children, maxWidth, alignTopOnMobile }: ModalProps) {
+export default function Modal({ isOpen, onClose, title, children, maxWidth, alignTopOnMobile, zIndex }: ModalProps) {
   const [isMobile, setIsMobile] = useState(
     typeof window !== 'undefined' ? window.innerWidth <= 768 : false
   );
@@ -78,7 +79,7 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth, alig
         display: 'flex',
         alignItems: shouldAlignTop ? 'flex-start' : (isMobile ? 'flex-end' : 'center'),
         justifyContent: 'center',
-        zIndex: 2500,
+        zIndex: zIndex ?? 2500,
         overflowY: 'auto',
         WebkitOverflowScrolling: 'touch',
         padding: shouldAlignTop
@@ -104,8 +105,8 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth, alig
                 touchAction: 'pan-y',
                 borderRadius: '20px',
                 border: '1px solid var(--border-light)',
-                background: 'var(--modal-bg, #141721)',
-                boxShadow: 'var(--modal-shadow, 0 20px 60px rgba(0,0,0,0.6))',
+                background: 'var(--modal-bg)',
+                boxShadow: 'var(--modal-shadow)',
               }
             : isMobile
             ? {
@@ -126,8 +127,8 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth, alig
                 position: 'relative',
                 borderRadius: '24px',
                 border: '1px solid var(--border-light)',
-                boxShadow: 'var(--modal-shadow, 0 24px 64px rgba(0,0,0,0.6))',
-                background: 'var(--modal-bg, #141721)',
+                boxShadow: 'var(--modal-shadow)',
+                background: 'var(--modal-bg)',
                 backdropFilter: 'blur(20px)',
                 display: 'flex',
                 flexDirection: 'column',

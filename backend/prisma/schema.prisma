@@ -27,15 +27,20 @@ model Student {
   rollNumber              String?
   // Hostel
   dateOfJoining           DateTime    @default(now())
+  // Opening Ledger Snapshot (for existing/legacy residents onboarded mid-stay)
+  billingStartMonth       String?     // "YYYY-MM": First cycle billed in software; earlier cycles settled offline
+  openingBalance          Float       @default(0) // +ve = Prior arrears due | -ve = Pre-app advance/partial credit
   // Address / ID
   aadhar                  String?
   aadharCardUrl           String?
+  studentIdCardUrl        String?
   address                 String?
   pincode                 String?
   state                   String?
   // Parent / Guardian
   parentName              String?
   parentPhone             String?
+  parentEmail             String?
   parentRelationship      String?     // Father, Mother, Guardian
   parentAltPhone          String?
   parentAddress           String?
@@ -47,11 +52,16 @@ model Student {
   securityDeposit         Float?
   // Legacy field (kept for backward compat — actual fee status comes from Fee records)
   feeStatus               String      @default("Pending") // Paid, Pending
-  status                  String      @default("Active")  // Active, On Leave
-  // Notice Period / Departure
+  status                  String      @default("Active")  // Active, On Leave, Vacated, Deactivated
+  deactivatedAt           DateTime?
+  // Notice Period / Departure / Exit Settlement
   isOnNotice              Boolean     @default(false)
   noticeVacateDate        DateTime?
   noticeReason            String?
+  vacatedAt               DateTime?
+  vacateReason            String?
+  exitSettlementSummary   String?     // JSON snapshot of final checkout settlement & refund
+  pauseHistory            String?     // JSON array of vacated gaps [{ from: "YYYY-MM", to: "YYYY-MM" }] skipped on readmit
 
   createdAt               DateTime    @default(now())
   updatedAt               DateTime    @updatedAt
@@ -59,6 +69,7 @@ model Student {
   beds                    Bed[]
   fees                    Fee[]
   complaints              Complaint[]
+  storageObjects          StorageObject[]
 }
 
 model Building {
@@ -70,11 +81,13 @@ model Building {
 
 model Room {
   id          String   @id @default(uuid())
-  roomNumber  String   @unique
+  roomNumber  String
   floor       String
   buildingId  String
   building    Building @relation(fields: [buildingId], references: [id])
   beds        Bed[]
+
+  @@unique([buildingId, roomNumber])
 }
 
 model Bed {
@@ -121,6 +134,25 @@ model Receipt {
   mimeType    String   @default("application/pdf")
   pdfData     Bytes
   createdAt   DateTime @default(now())
+}
+
+model StorageObject {
+  id         String   @id @default(uuid())
+  bucket     String   // Logical category: "students" | "aadhar"
+  docType    String?  // "photo" | "student_id" | "aadhar"
+  s3Bucket   String?  // Physical Neon S3 bucket name (e.g. "students")
+  s3Key      String?  // Object key inside S3 bucket (e.g. "aadhar/<id>_file.jpg")
+  studentId  String?
+  student    Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  fileName   String
+  mimeType   String
+  sizeBytes  Int
+  data       Bytes?   // Legacy nullable column; objects are stored in Neon S3 bucket
+  createdAt  DateTime @default(now())
+
+  @@index([bucket])
+  @@index([studentId])
+  @@index([bucket, docType])
 }
 
 model WhatsAppLog {
