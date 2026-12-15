@@ -138,7 +138,6 @@ export default function ParentReminderModal({
       return;
     }
     window.open(waParentHref, '_blank', 'noopener,noreferrer');
-    showToast(`Opened WhatsApp for ${preview?.parentPhone} with pre-loaded Telugu message`, 'success');
   };
 
   return (
