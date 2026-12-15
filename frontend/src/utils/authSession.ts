@@ -75,12 +75,26 @@ export function installAuthFetchInterceptor() {
   };
 }
 
+const ALLOWED_EXPORT_PATH_REGEX = /^\/api\/(?:export\/(?:students|fees|dues|expenses)|students\/[a-zA-Z0-9-]+\/exit-settlement-pdf)(?:\?format=(?:csv|json))?$/;
+
 /**
- * Downloads a protected backend endpoint via authenticated fetch (Bearer + credentials)
- * instead of window.open(), avoiding 401 errors on token-authenticated sessions.
+ * Downloads a protected same-origin /api/* endpoint via authenticated fetch (Bearer + credentials)
+ * instead of window.open(), avoiding 401 errors and validating against an explicit allowlist.
  */
-export async function downloadProtectedFile(url: string, fallbackFilename: string): Promise<void> {
-  const res = await fetch(url);
+export async function downloadProtectedFile(path: string, fallbackFilename: string): Promise<void> {
+  const cleanPath = String(path || '').trim();
+  if (!ALLOWED_EXPORT_PATH_REGEX.test(cleanPath)) {
+    throw new Error('Blocked unauthorized download path');
+  }
+  const parsed = new URL(cleanPath, window.location.origin);
+  if (parsed.origin !== window.location.origin) {
+    throw new Error('Cross-origin download is not permitted');
+  }
+
+  const res = await fetch(`${parsed.pathname}${parsed.search}`, {
+    method: 'GET',
+    credentials: 'same-origin'
+  });
   if (!res.ok) {
     let msg = `Download failed (HTTP ${res.status})`;
     try {
@@ -94,7 +108,8 @@ export async function downloadProtectedFile(url: string, fallbackFilename: strin
   const blob = await res.blob();
   const disposition = res.headers.get('Content-Disposition') || '';
   const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";\n]+)"?/i);
-  const fileName = match?.[1]?.trim() || fallbackFilename;
+  const rawName = match?.[1]?.trim() || fallbackFilename;
+  const fileName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
 
   const blobUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');

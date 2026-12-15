@@ -1353,8 +1353,10 @@ app.get('/api/students/:id/exit-settlement-pdf', async (req, res) => {
 
     const safeName = student.name.replace(/[^a-zA-Z0-9_-]/g, '_');
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename=No_Dues_Settlement_${safeName}.pdf`);
-    res.send(pdfBuffer);
+    res.setHeader('Content-Disposition', `attachment; filename="No_Dues_Settlement_${safeName}.pdf"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+    res.status(200).end(pdfBuffer);
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to generate settlement PDF: ' + err.message });
   }
@@ -3024,11 +3026,14 @@ function sendExportResponse(
     const lines = [headers.map(escapeCsvCell).join(','), ...rows.map(r => r.map(escapeCsvCell).join(','))];
     const csvWithBom = '\uFEFF' + lines.join('\r\n');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename=${baseName}.csv`);
-    return res.send(csvWithBom);
+    res.setHeader('Content-Disposition', `attachment; filename="${baseName}.csv"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+    return res.status(200).end(csvWithBom);
   }
   res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Content-Disposition', `attachment; filename=${baseName}.json`);
+  res.setHeader('Content-Disposition', `attachment; filename="${baseName}.json"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   return res.json(jsonPayload);
 }
 
