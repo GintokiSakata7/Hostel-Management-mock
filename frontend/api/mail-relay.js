@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer';
 
-const RELAY_SECRET = process.env.MAIL_RELAY_SECRET || 'majin-hostel-mail-relay-2026-sec';
+const RELAY_SECRET = (process.env.MAIL_RELAY_SECRET || '').trim();
 
 export default async function handler(req, res) {
   // CORS configuration
@@ -16,6 +16,10 @@ export default async function handler(req, res) {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
+  if (!RELAY_SECRET) {
+    return res.status(500).json({ success: false, error: 'Mail relay is not configured (missing MAIL_RELAY_SECRET)' });
+  }
+
   const providedSecret = req.headers['x-relay-secret'] || req.body?.secret;
   if (providedSecret !== RELAY_SECRET) {
     return res.status(401).json({ success: false, error: 'Unauthorized mail relay request' });
@@ -27,8 +31,11 @@ export default async function handler(req, res) {
     return res.status(400).json({ success: false, error: 'Missing required fields: to, subject' });
   }
 
-  const user = process.env.EMAIL_ADDRESS || 'rishichepuri764@gmail.com';
-  const pass = process.env.EMAIL_APP_PASSWORD || 'kwazstzjmszvircf';
+  const user = (process.env.EMAIL_ADDRESS || '').trim();
+  const pass = (process.env.EMAIL_APP_PASSWORD || '').trim();
+  if (!user || !pass) {
+    return res.status(500).json({ success: false, error: 'Mail relay is not configured (missing EMAIL_ADDRESS or EMAIL_APP_PASSWORD)' });
+  }
 
   // Port 465 (SMTPS direct SSL) is open on Vercel AWS Lambda serverless runtime
   const transporter = nodemailer.createTransport({

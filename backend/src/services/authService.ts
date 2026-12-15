@@ -4,8 +4,17 @@ const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const SESSION_COOKIE_NAME = 'majin_session';
 
+let _ephemeralFallbackSecret: string | null = null;
+
 function getSigningSecret(): string {
-  const raw = process.env.AUTH_SECRET || process.env.MAIL_RELAY_SECRET || process.env.DATABASE_URL || 'majin-hostel-local-secret';
+  let raw = process.env.AUTH_SECRET || process.env.MAIL_RELAY_SECRET || process.env.DATABASE_URL;
+  if (!raw) {
+    if (!_ephemeralFallbackSecret) {
+      console.warn('[Auth Warning]: AUTH_SECRET is not set. Using an ephemeral runtime secret (sessions will reset on restart).');
+      _ephemeralFallbackSecret = crypto.randomBytes(32).toString('hex');
+    }
+    raw = _ephemeralFallbackSecret;
+  }
   return crypto.createHash('sha256').update(`auth:${raw}`).digest('hex');
 }
 

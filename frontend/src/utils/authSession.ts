@@ -74,3 +74,34 @@ export function installAuthFetchInterceptor() {
     return res;
   };
 }
+
+/**
+ * Downloads a protected backend endpoint via authenticated fetch (Bearer + credentials)
+ * instead of window.open(), avoiding 401 errors on token-authenticated sessions.
+ */
+export async function downloadProtectedFile(url: string, fallbackFilename: string): Promise<void> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    let msg = `Download failed (HTTP ${res.status})`;
+    try {
+      const errData = await res.json();
+      msg = errData.error || msg;
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";\n]+)"?/i);
+  const fileName = match?.[1]?.trim() || fallbackFilename;
+
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+}

@@ -15,21 +15,30 @@ try {
   // Ignore if unsupported in older Node runtimes
 }
 
+function getSmtpCredentials(): { user: string; pass: string } | null {
+  const user = (process.env.EMAIL_ADDRESS || '').trim();
+  const pass = (process.env.EMAIL_APP_PASSWORD || '').trim();
+  if (!user || !pass) return null;
+  return { user, pass };
+}
+
 /**
  * Creates a Gmail SMTP transporter with explicit IPv4 socket resolution.
  * Supports Port 465 (SMTPS direct SSL) and Port 587 (STARTTLS).
  */
 function createGmailTransporter(port: number = 465, secure: boolean = true) {
-  const user = process.env.EMAIL_ADDRESS || 'rishichepuri764@gmail.com';
-  const pass = process.env.EMAIL_APP_PASSWORD || 'kwazstzjmszvircf';
+  const creds = getSmtpCredentials();
+  if (!creds) {
+    throw new Error('EMAIL_ADDRESS and EMAIL_APP_PASSWORD environment variables must be configured.');
+  }
 
   return nodemailer.createTransport({
     host: process.env.SMTP_HOST || 'smtp.gmail.com',
     port,
     secure,
     auth: {
-      user,
-      pass,
+      user: creds.user,
+      pass: creds.pass,
     },
     // CRITICAL: Forces IPv4 socket (prevents ENETUNREACH on Render)
     family: 4,
@@ -61,7 +70,11 @@ async function sendViaVercelRelay(
     return { success: false, error: 'MAIL_RELAY_URL environment variable is not configured' };
   }
   const relayUrl = configuredUrl;
-  const relaySecret = process.env.MAIL_RELAY_SECRET || 'majin-hostel-mail-relay-2026-sec';
+  const relaySecret = (process.env.MAIL_RELAY_SECRET || '').trim();
+  if (!relaySecret) {
+    console.warn('[Email Service Relay Warning]: MAIL_RELAY_SECRET is not configured in environment variables.');
+    return { success: false, error: 'MAIL_RELAY_SECRET environment variable is not configured' };
+  }
 
   const serializedAttachments = attachments?.map((att) => ({
     filename: att.filename,
@@ -134,9 +147,22 @@ export async function sendEmail(
     console.warn(`[Email Service]: HTTPS Relay failed (${relayRes.error}). Trying direct SMTP transports...`);
   }
 
-  const senderAddress = process.env.EMAIL_ADDRESS || 'rishichepuri764@gmail.com';
+  const creds = getSmtpCredentials();
+  if (!creds) {
+    if (isRenderCloud && !hasRelayUrl) {
+      return {
+        success: false,
+        error: 'Render blocks outbound SMTP ports 465/587. Add MAIL_RELAY_URL=https://<your-vercel-domain>/api/mail-relay (and MAIL_RELAY_SECRET) in Render Environment Variables.'
+      };
+    }
+    return {
+      success: false,
+      error: 'Email service is not configured (set EMAIL_ADDRESS and EMAIL_APP_PASSWORD, or configure MAIL_RELAY_URL + MAIL_RELAY_SECRET).'
+    };
+  }
+
   const mailOptions = {
-    from: `"Majin Hostel Management" <${senderAddress}>`,
+    from: `"Majin Hostel Management" <${creds.user}>`,
     to,
     subject,
     text,

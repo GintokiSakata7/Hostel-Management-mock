@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import {
   Settings, Building2, IndianRupee, Database,
   Save, Download, FileText,
-  User, MapPin, Calendar,
+  User, MapPin, Calendar, Phone, Mail, Wallet,
   Check, X, AlertCircle, Clock, Info,
   HardDrive, Trash2, RefreshCw, Shield, KeyRound, Lock, CheckCircle2
 } from 'lucide-react';
@@ -10,7 +10,7 @@ import Modal from '../components/Modal';
 import ChangePasswordForm from '../components/ChangePasswordForm';
 import { useToast } from '../components/ToastContext';
 import { useSettings } from '../components/SettingsContext';
-import { clearAuthSession } from '../utils/authSession';
+import { clearAuthSession, downloadProtectedFile } from '../utils/authSession';
 
 const API = '';
 
@@ -83,6 +83,18 @@ function ProfileTab({ settings, onSave }: { settings: any; onSave: (s: any) => v
           </SettingField>
           <SettingField label="Admin Name" icon={User}>
             <input className="custom-input" value={form.adminName || ''} onChange={e => f('adminName', e.target.value)} placeholder="Admin" />
+          </SettingField>
+          <SettingField label="Hostel Phone" icon={Phone}>
+            <input className="custom-input" value={form.hostelPhone || ''} onChange={e => f('hostelPhone', e.target.value)} placeholder="+91 98765 43210" />
+          </SettingField>
+          <SettingField label="Hostel / OTP Email" icon={Mail}>
+            <input className="custom-input" type="email" value={form.hostelEmail || ''} onChange={e => f('hostelEmail', e.target.value)} placeholder="hostelvmr@gmail.com" />
+          </SettingField>
+          <SettingField label="Official UPI ID (for Receipts & Reminders)" icon={Wallet}>
+            <input className="custom-input" value={form.upiId || ''} onChange={e => f('upiId', e.target.value)} placeholder="hostel@okicici" />
+          </SettingField>
+          <SettingField label="UPI Account / Payee Name" icon={User}>
+            <input className="custom-input" value={form.upiName || ''} onChange={e => f('upiName', e.target.value)} placeholder="VMR Hostel" />
           </SettingField>
         </div>
         <div style={{ marginTop: '1rem' }}>
@@ -518,23 +530,53 @@ function DataTab() {
 
       <SectionCard title="Export Data" icon={Download}>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '1.25rem', lineHeight: 1.6 }}>
-          Download a complete backup of your hostel data as JSON files. These can be used for record-keeping or data migration.
+          Download a complete backup of your hostel records as Excel-compatible CSV spreadsheets or JSON files.
         </p>
         <div className="responsive-grid-2" style={{ gap: '1rem' }}>
           {[
-            { label: 'Export Students', desc: 'All student profiles, room allocations, and full fee history', icon: User, url: `${API}/api/export/students` },
-            { label: 'Export Fee Records', desc: 'All payment transactions and fee status for every student', icon: FileText, url: `${API}/api/export/fees` },
-          ].map(({ label, desc, icon: Icon, url }) => (
+            { label: 'Export Students', desc: 'All student profiles, room allocations, and contact details', icon: User, csvUrl: `${API}/api/export/students?format=csv`, csvFile: 'vmr-students.csv', jsonUrl: `${API}/api/export/students`, jsonFile: 'vmr-students.json' },
+            { label: 'Export Fee Records', desc: 'All payment transactions, receipt numbers, and payment modes', icon: FileText, csvUrl: `${API}/api/export/fees?format=csv`, csvFile: 'vmr-fees.csv', jsonUrl: `${API}/api/export/fees`, jsonFile: 'vmr-fees.json' },
+            { label: 'Export Pending Dues', desc: 'Active residents with unpaid months and outstanding balances', icon: AlertCircle, csvUrl: `${API}/api/export/dues?format=csv`, csvFile: 'vmr-pending-dues.csv', jsonUrl: `${API}/api/export/dues`, jsonFile: 'vmr-pending-dues.json' },
+            { label: 'Export Expenses', desc: 'All recorded hostel expenses by category, vendor, and building', icon: Wallet, csvUrl: `${API}/api/export/expenses?format=csv`, csvFile: 'vmr-expenses.csv', jsonUrl: `${API}/api/export/expenses`, jsonFile: 'vmr-expenses.json' },
+          ].map(({ label, desc, icon: Icon, csvUrl, csvFile, jsonUrl, jsonFile }) => (
             <div key={label} style={{ border: '1px solid var(--border-dim)', borderRadius: 14, padding: '1.25rem', background: 'var(--surface-3)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700 }}>
                 <Icon size={18} color="var(--primary)" />
                 {label}
               </div>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.78rem', flex: 1, margin: 0 }}>{desc}</p>
-              <button className="primary-btn" style={{ justifyContent: 'center', marginTop: '0.5rem' }}
-                onClick={() => { window.open(url, '_blank'); showToast('Download started…', 'success'); }}>
-                <Download size={15} /> Download JSON
-              </button>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+                <button
+                  type="button"
+                  className="primary-btn"
+                  style={{ flex: 1, justifyContent: 'center', padding: '0.55rem 0.75rem', fontSize: '0.78rem' }}
+                  onClick={async () => {
+                    try {
+                      await downloadProtectedFile(csvUrl, csvFile);
+                      showToast(`Downloaded ${csvFile}`, 'success');
+                    } catch (err: any) {
+                      showToast(err.message || 'Export failed', 'error');
+                    }
+                  }}
+                >
+                  <Download size={14} /> CSV (Excel)
+                </button>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  style={{ justifyContent: 'center', padding: '0.55rem 0.75rem', fontSize: '0.78rem' }}
+                  onClick={async () => {
+                    try {
+                      await downloadProtectedFile(jsonUrl, jsonFile);
+                      showToast(`Downloaded ${jsonFile}`, 'success');
+                    } catch (err: any) {
+                      showToast(err.message || 'Export failed', 'error');
+                    }
+                  }}
+                >
+                  JSON
+                </button>
+              </div>
             </div>
           ))}
         </div>

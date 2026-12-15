@@ -66,7 +66,9 @@ const PUBLIC_API_ROUTES = new Set([
   'GET:/health',
   'GET:/public/branding',
   'POST:/admin/verify-password',
-  'POST:/admin/logout'
+  'POST:/admin/logout',
+  'POST:/admin/forgot-password/send-otp',
+  'POST:/admin/forgot-password/reset'
 ]);
 
 app.use('/api', (req, res, next) => {
@@ -549,9 +551,14 @@ async function sendSecurityOtpEmail(params: {
   return sendEmail(targetEmail, subject, plainText, html);
 }
 
-// Send 6-digit Email OTP before changing admin password
-app.post('/api/admin/send-password-otp', async (req, res) => {
-  if (!checkRateLimit('otp:admin', 5, 15 * 60 * 1000)) {
+async function handleSendAdminOtp(res: express.Response, params: {
+  scope: string;
+  rateKey: string;
+  subjectPrefix: string;
+  heading: string;
+  intro: string;
+}) {
+  if (!checkRateLimit(params.rateKey, 5, 15 * 60 * 1000)) {
     return res.status(429).json({ success: false, error: 'Too many OTP requests. Please wait a few minutes.' });
   }
   const settings = readSettings();
@@ -559,20 +566,20 @@ app.post('/api/admin/send-password-otp', async (req, res) => {
   if (!targetEmail || !targetEmail.includes('@')) {
     return res.status(400).json({
       success: false,
-      error: 'No admin/hostel email configured. Set Hostel Email in Settings first.'
+      error: 'No admin/hostel email configured. Set Hostel Email in Settings or EMAIL_ADDRESS env var first.'
     });
   }
 
-  const { otp } = issuePasswordChangeOtp(targetEmail);
+  const { otp } = issueScopedOtp(params.scope, targetEmail);
   const hostel = settings.hostelName || 'VMR Hostel';
   const emailRes = await sendSecurityOtpEmail({
     targetEmail,
     hostel,
-    subject: `${hostel} - Password Change Verification OTP (${otp})`,
-    heading: 'Admin Password Change OTP',
-    intro: 'Use the verification code below to confirm changing your administrator password:',
+    subject: `${hostel} - ${params.subjectPrefix} (${otp})`,
+    heading: params.heading,
+    intro: params.intro,
     otp,
-    plainText: `Your 6-digit OTP to change the ${hostel} Admin password is: ${otp}\n\nThis OTP expires in 10 minutes. If you did not request this change, ignore this email and secure your portal.`
+    plainText: `Your 6-digit OTP for ${hostel} (${params.heading}) is: ${otp}\n\nThis OTP expires in 10 minutes. If you did not request this, ignore this email and secure your portal.`
   });
   if (!emailRes.success) {
     return res.status(502).json({
@@ -587,10 +594,9 @@ app.post('/api/admin/send-password-otp', async (req, res) => {
     expiresInMinutes: 10,
     message: `6-digit OTP sent to ${maskEmail(targetEmail)}`
   });
-});
+}
 
-// Admin Password Change (authenticated admin + Confirm Password + valid Email OTP)
-app.post('/api/admin/change-password', async (req, res) => {
+async function handleVerifyOtpAndSavePassword(req: express.Request, res: express.Response, scope: string) {
   const { newPassword, confirmPassword, otp } = req.body || {};
   const settings = readSettings();
 
@@ -601,7 +607,7 @@ app.post('/api/admin/change-password', async (req, res) => {
     return res.status(400).json({ success: false, error: 'New password and confirm password do not match' });
   }
 
-  const otpCheck = verifyPasswordChangeOtp(otp);
+  const otpCheck = verifyScopedOtp(scope, otp);
   if (!otpCheck.valid) {
     return res.status(400).json({ success: false, error: otpCheck.error });
   }
@@ -609,18 +615,56 @@ app.post('/api/admin/change-password', async (req, res) => {
   try {
     const hashedPassword = hashPassword(newPassword.trim());
     await saveSettings(prisma, { adminPassword: hashedPassword });
-    const freshToken = createSessionToken(settings.adminName || 'Admin');
+    const adminName = settings.adminName || 'Admin';
+    const freshToken = createSessionToken(adminName);
     setSessionCookie(req, res, freshToken);
-    console.log('[Admin Auth]: Admin password updated (scrypt hashed) with Email OTP verification.');
+    console.log(`[Admin Auth]: Admin password updated via ${scope} with Email OTP verification.`);
     return res.json({
       success: true,
+      adminName,
       token: freshToken,
       message: 'Admin password updated successfully!'
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: 'Failed to update admin password: ' + err.message });
   }
+}
+
+// Send 6-digit Email OTP before changing admin password (authenticated)
+app.post('/api/admin/send-password-otp', (req, res) =>
+  handleSendAdminOtp(res, {
+    scope: 'password-change',
+    rateKey: 'otp:admin',
+    subjectPrefix: 'Password Change Verification OTP',
+    heading: 'Admin Password Change OTP',
+    intro: 'Use the verification code below to confirm changing your administrator password:'
+  })
+);
+
+// Admin Password Change (authenticated admin + Confirm Password + valid Email OTP)
+app.post('/api/admin/change-password', (req, res) =>
+  handleVerifyOtpAndSavePassword(req, res, 'password-change')
+);
+
+// Public Lock-Screen Forgot Password: Send Recovery OTP to configured Hostel/Admin Email
+app.post('/api/admin/forgot-password/send-otp', (req, res) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit(`otp:forgot:${ip}`, 5, 15 * 60 * 1000)) {
+    return res.status(429).json({ success: false, error: 'Too many OTP requests. Please wait a few minutes.' });
+  }
+  return handleSendAdminOtp(res, {
+    scope: 'forgot-password',
+    rateKey: 'otp:forgot:global',
+    subjectPrefix: 'Password Recovery OTP',
+    heading: 'Admin Password Recovery OTP',
+    intro: 'Use the verification code below to reset your portal login password:'
+  });
 });
+
+// Public Lock-Screen Forgot Password: Verify Email OTP & Reset Password
+app.post('/api/admin/forgot-password/reset', (req, res) =>
+  handleVerifyOtpAndSavePassword(req, res, 'forgot-password')
+);
 
 
 // ─── POSTGRESQL PDF RECEIPT STREAMING ─────────────────────────────────────────
@@ -1835,11 +1879,13 @@ app.post('/api/fees/pay', async (req, res) => {
         let lastEmailSuccess: boolean | null = null;
         let lastEmailError: string | null = null;
 
-        // 3. Dispatch Detailed Invoice & PDF Receipt via Email
+        // 3. Dispatch Detailed Invoice & PDF Receipt via Email (student + optional hostel owner copy)
         if (student.name) {
           const targetEmails = new Set<string>();
-          // Testing / Admin recipient verified for notifications
-          targetEmails.add('rishivardhan165@gmail.com');
+          const ownerCopyEmail = (settings.hostelEmail || process.env.EMAIL_ADDRESS || '').trim();
+          if (ownerCopyEmail && ownerCopyEmail.includes('@')) {
+            targetEmails.add(ownerCopyEmail);
+          }
           if (student.email && student.email.trim().includes('@')) {
             targetEmails.add(student.email.trim());
           }
@@ -2030,7 +2076,10 @@ app.post('/api/fees/:feeId/email-receipt', async (req, res) => {
       });
     }
 
-    const emailTo = to || fee.student.email || 'rishivardhan165@gmail.com';
+    const emailTo = (to || fee.student.email || settings.hostelEmail || process.env.EMAIL_ADDRESS || '').trim();
+    if (!emailTo || !emailTo.includes('@')) {
+      return res.status(400).json({ error: 'No recipient email found. Add student email or configure Hostel Email in Settings.' });
+    }
     const emailRes = await sendPaymentReceiptEmail({
       to: emailTo,
       studentName: fee.student.name,
@@ -2075,10 +2124,14 @@ app.post('/api/fees/:feeId/email-receipt', async (req, res) => {
   }
 });
 
-// Trigger a test email receipt to the user's email address
+// Trigger a test email receipt to the configured hostel/admin email
 app.post('/api/fees/test-email-receipt', async (req, res) => {
   try {
-    const to = req.body.to || 'rishivardhan165@gmail.com';
+    const settings = readSettings();
+    const to = (req.body?.to || settings.hostelEmail || process.env.EMAIL_ADDRESS || '').trim();
+    if (!to || !to.includes('@')) {
+      return res.status(400).json({ error: 'Specify recipient email or configure Hostel Email / EMAIL_ADDRESS.' });
+    }
     // Find any completed fee or latest student
     const sampleFee = await prisma.fee.findFirst({
       where: { status: 'Completed' },
@@ -2092,8 +2145,6 @@ app.post('/api/fees/test-email-receipt', async (req, res) => {
       },
       orderBy: { date: 'desc' }
     });
-
-    const settings = readSettings();
 
     let studentName = 'Rahul Sharma';
     let roomName = '101';
@@ -2650,25 +2701,142 @@ app.get('/api/floor-plan/:buildingId', async (req, res) => {
   res.json({ building, floors });
 });
 
-// Data Export: export all students as JSON
-app.get('/api/export/students', async (req, res) => {
-  const students = await prisma.student.findMany({
-    include: { beds: { include: { room: { include: { building: true } } } }, fees: true }
-  });
+function escapeCsvCell(value: unknown): string {
+  const str = value === null || value === undefined ? '' : String(value);
+  // Prefix formula triggers to prevent CSV spreadsheet formula injection
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+function sendExportResponse(
+  res: express.Response,
+  format: string,
+  baseName: string,
+  headers: string[],
+  rows: unknown[][],
+  jsonPayload: unknown
+) {
+  if (format === 'csv') {
+    const lines = [headers.map(escapeCsvCell).join(','), ...rows.map(r => r.map(escapeCsvCell).join(','))];
+    const csvWithBom = '\uFEFF' + lines.join('\r\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename=${baseName}.csv`);
+    return res.send(csvWithBom);
+  }
   res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Content-Disposition', 'attachment; filename=vmr-students.json');
-  res.json(students);
+  res.setHeader('Content-Disposition', `attachment; filename=${baseName}.json`);
+  return res.json(jsonPayload);
+}
+
+// Data Export: export all students (JSON or CSV)
+app.get('/api/export/students', async (req, res) => {
+  const format = String(req.query.format || 'json').toLowerCase();
+  const students = await prisma.student.findMany({
+    include: { beds: { include: { room: { include: { building: true } } } }, fees: true },
+    orderBy: { name: 'asc' }
+  });
+  const headers = ['Name', 'Status', 'Phone', 'Email', 'Parent Name', 'Parent Phone', 'Parent Email', 'Building', 'Room', 'Bed', 'Course', 'Branch', 'Year', 'Roll No', 'Joining Date', 'Security Deposit'];
+  const rows = students.map(s => {
+    const bed = s.beds[0];
+    return [
+      s.name,
+      s.status,
+      s.phone || '',
+      s.email || '',
+      s.parentName || '',
+      s.parentPhone || '',
+      s.parentEmail || '',
+      bed?.room?.building?.name || '',
+      bed?.room?.roomNumber || 'Unallocated',
+      bed?.bedNumber ?? '',
+      s.course,
+      s.branch || '',
+      s.year,
+      s.rollNumber || '',
+      s.dateOfJoining ? s.dateOfJoining.toISOString().split('T')[0] : '',
+      s.securityDeposit ?? ''
+    ];
+  });
+  return sendExportResponse(res, format, 'vmr-students', headers, rows, students);
 });
 
-// Data Export: export all fees as JSON
+// Data Export: export all fees (JSON or CSV)
 app.get('/api/export/fees', async (req, res) => {
+  const format = String(req.query.format || 'json').toLowerCase();
   const fees = await prisma.fee.findMany({
-    include: { student: true },
+    include: { student: { include: { beds: { include: { room: { include: { building: true } } } } } } },
     orderBy: { date: 'desc' }
   });
-  res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Content-Disposition', 'attachment; filename=vmr-fees.json');
-  res.json(fees);
+  const headers = ['Receipt No', 'Date', 'Student', 'Phone', 'Building', 'Room', 'Month', 'Amount', 'Method', 'UPI Provider', 'Transaction Ref', 'Status'];
+  const rows = fees.map(f => {
+    const bed = f.student?.beds?.[0];
+    return [
+      f.receiptNo || '',
+      f.date ? f.date.toISOString().split('T')[0] : '',
+      f.student?.name || '',
+      f.student?.phone || '',
+      bed?.room?.building?.name || '',
+      bed?.room?.roomNumber || '',
+      f.month || '',
+      f.amount,
+      f.method,
+      f.upiProvider || '',
+      f.transactionRef || '',
+      f.status
+    ];
+  });
+  return sendExportResponse(res, format, 'vmr-fees', headers, rows, fees);
+});
+
+// Data Export: export current pending fee dues (JSON or CSV)
+app.get('/api/export/dues', async (req, res) => {
+  const format = String(req.query.format || 'json').toLowerCase();
+  const settings = readSettings();
+  const standardFee = Number(settings.monthlyFee) || 6000;
+  const activeStudents = await prisma.student.findMany({
+    where: { status: 'Active' },
+    include: { beds: { include: { room: { include: { building: true } } } }, fees: true }
+  });
+  const pending = activeStudents
+    .map(s => ({ raw: s, due: calculateStudentDueStatus(s, standardFee) }))
+    .filter(x => x.due.pendingMonthsCount > 0);
+  const headers = ['Student', 'Phone', 'Parent Name', 'Parent Phone', 'Room', 'Pending Months Count', 'Pending Months', 'Total Pending Amount', 'Due Day'];
+  const rows = pending.map(({ raw, due }) => [
+    due.studentName,
+    due.phone || '',
+    raw.parentName || '',
+    raw.parentPhone || '',
+    due.roomName,
+    due.pendingMonthsCount,
+    due.pendingMonths.map(m => `${m.monthLabel} (${m.amount})`).join('; '),
+    due.totalPendingAmount,
+    due.dueDayLabel
+  ]);
+  return sendExportResponse(res, format, 'vmr-pending-dues', headers, rows, pending.map(x => x.due));
+});
+
+// Data Export: export expenses (JSON or CSV)
+app.get('/api/export/expenses', async (req, res) => {
+  const format = String(req.query.format || 'json').toLowerCase();
+  const expenses = await prisma.expense.findMany({
+    include: { building: { select: { name: true } } },
+    orderBy: { date: 'desc' }
+  });
+  const headers = ['Date', 'Title', 'Category', 'Amount', 'Method', 'Vendor', 'Building', 'Notes'];
+  const rows = expenses.map(e => [
+    e.date ? e.date.toISOString().split('T')[0] : '',
+    e.title,
+    e.category,
+    e.amount,
+    e.paymentMethod,
+    e.vendor || '',
+    e.building?.name || 'All Buildings',
+    e.notes || ''
+  ]);
+  return sendExportResponse(res, format, 'vmr-expenses', headers, rows, expenses);
 });
 
 // Bulk fee apply: create pending fees for all students for a given month
@@ -2800,7 +2968,11 @@ app.post('/api/reminders/settings', async (req, res) => {
 // Diagnostic endpoint to verify live SMTP delivery
 app.post('/api/reminders/test-email', async (req, res) => {
   try {
-    const to = req.body?.to || process.env.EMAIL_ADDRESS || 'rishichepuri764@gmail.com';
+    const settings = readSettings();
+    const to = (req.body?.to || settings.hostelEmail || process.env.EMAIL_ADDRESS || '').trim();
+    if (!to || !to.includes('@')) {
+      return res.status(400).json({ success: false, error: 'Specify recipient email or configure Hostel Email / EMAIL_ADDRESS.' });
+    }
     const result = await sendEmail(
       to,
       'Majin Hostel - Deployment Email Connectivity Verification',
@@ -2809,7 +2981,7 @@ app.post('/api/reminders/test-email', async (req, res) => {
         '<h2 style="color: #15803d; margin-top: 0;">✓ Deployment Email Service Online</h2>' +
         '<p>This email confirms that the deployed backend on Render has successfully resolved and connected to Google SMTP via IPv4 (Port 465 / 587).</p>' +
         '<p>Timestamp: <strong>' + new Date().toISOString() + '</strong></p>' +
-        '<p>Sender: <strong>' + (process.env.EMAIL_ADDRESS || 'rishichepuri764@gmail.com') + '</strong></p>' +
+        '<p>Sender: <strong>' + escapeEmailHtml(process.env.EMAIL_ADDRESS || settings.hostelEmail || 'Configured Mailer') + '</strong></p>' +
       '</div>'
     );
     res.json(result);
