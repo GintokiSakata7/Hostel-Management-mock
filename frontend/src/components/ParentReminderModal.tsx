@@ -132,14 +132,6 @@ export default function ParentReminderModal({
     return `https://api.whatsapp.com/send/?phone=${normalized}&text=${encodeURIComponent(teluguText.trim())}&type=phone_number&app_absent=0`;
   })();
 
-  const handleOpenWhatsAppParent = () => {
-    if (!waParentHref) {
-      showToast('Parent phone number is not set for this student', 'error');
-      return;
-    }
-    window.open(waParentHref, '_blank', 'noopener,noreferrer');
-  };
-
   return (
     <Modal isOpen onClose={onClose} title={`Send Fee Reminder${studentName ? ` · ${studentName}` : ''}`}>
       {loading ? (
@@ -235,35 +227,57 @@ export default function ParentReminderModal({
             </button>
           </div>
 
-          {/* Send Parent via WhatsApp (Opens WhatsApp with Telugu message + Voice Note link & MP3) */}
-          <button
-            type="button"
-            disabled={!waParentHref}
-            onClick={handleOpenWhatsAppParent}
-            style={{
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              padding: '0.72rem 1rem',
-              borderRadius: 10,
-              background: waParentHref ? 'rgba(34,197,94,0.14)' : 'rgba(128,128,128,0.08)',
-              border: waParentHref ? '1px solid rgba(34,197,94,0.4)' : '1px solid var(--border-dim)',
-              color: waParentHref ? '#22c55e' : 'var(--text-muted)',
-              fontSize: '0.85rem',
-              fontWeight: 700,
-              cursor: waParentHref ? 'pointer' : 'not-allowed',
-              opacity: waParentHref ? 1 : 0.6
-            }}
-          >
-            <MessageSquare size={15} />
-            <span>
-              {waParentHref
-                ? `Send Parent on WhatsApp (${preview.parentPhone})`
-                : 'Send Parent on WhatsApp (No parent phone)'}
-            </span>
-          </button>
+          {/* Send Parent via WhatsApp (Opens api.whatsapp.com directly for parent number with Telugu text pre-loaded) */}
+          {waParentHref ? (
+            <a
+              href={waParentHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                padding: '0.72rem 1rem',
+                borderRadius: 10,
+                background: 'rgba(34,197,94,0.14)',
+                border: '1px solid rgba(34,197,94,0.4)',
+                color: '#22c55e',
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                textDecoration: 'none',
+                boxSizing: 'border-box'
+              }}
+            >
+              <MessageSquare size={15} />
+              <span>Send Parent on WhatsApp ({preview.parentPhone})</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                padding: '0.72rem 1rem',
+                borderRadius: 10,
+                background: 'rgba(128,128,128,0.08)',
+                border: '1px solid var(--border-dim)',
+                color: 'var(--text-muted)',
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                cursor: 'not-allowed',
+                opacity: 0.6
+              }}
+            >
+              <MessageSquare size={15} />
+              <span>Send Parent on WhatsApp (No parent phone)</span>
+            </button>
+          )}
 
           {/* Preview Toggle Button */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
