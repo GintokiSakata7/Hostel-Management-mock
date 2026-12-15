@@ -271,9 +271,44 @@ export interface StudentBillingLedger {
   latestPaidMonth: string | null;
 }
 
+function parsePauseRanges(raw?: string | null): Array<{ from: string; to: string }> {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (r: any) => r && typeof r.from === 'string' && typeof r.to === 'string' && r.from <= r.to
+    );
+  } catch {
+    return [];
+  }
+}
+
+function isMonthPaused(monthStr: string, ranges: Array<{ from: string; to: string }>): boolean {
+  return ranges.some(r => monthStr >= r.from && monthStr < r.to);
+}
+
+function getEffectiveExitDate(student: StudentWithFeesAndBeds, referenceDate: Date): Date {
+  if (student.status !== 'Vacated' && student.status !== 'Deactivated') {
+    return referenceDate;
+  }
+  const rawExit =
+    (student as any).vacatedAt ||
+    (student as any).deactivatedAt ||
+    student.updatedAt ||
+    referenceDate;
+  const exitDate = new Date(rawExit);
+  if (isNaN(exitDate.getTime())) return referenceDate;
+  const exitStart = new Date(exitDate.getFullYear(), exitDate.getMonth(), exitDate.getDate());
+  const refStart = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate());
+  return exitStart < refStart ? exitStart : refStart;
+}
+
 /**
  * Universal FIFO billing ledger calculator.
  * Computes exact dues, payments, and balances across all elapsed cycles.
+ * Stops accruing cycles once a resident is Vacated or Deactivated, and skips
+ * paused intervals recorded across vacate/readmit transitions.
  */
 export function computeStudentBillingLedger(
   student: StudentWithFeesAndBeds,
@@ -286,12 +321,14 @@ export function computeStudentBillingLedger(
   const joinYear = joinDate.getFullYear();
   const joinMonth0 = joinDate.getMonth();
 
-  const refYear = referenceDate.getFullYear();
-  const refMonth0 = referenceDate.getMonth();
-  const refDay = referenceDate.getDate();
+  const effectiveRef = getEffectiveExitDate(student, referenceDate);
+  const refYear = effectiveRef.getFullYear();
+  const refMonth0 = effectiveRef.getMonth();
+  const refDay = effectiveRef.getDate();
   const refDateStart = new Date(refYear, refMonth0, refDay);
   const joinDateStart = new Date(joinYear, joinMonth0, joinDay);
   const joinMonthStr = toMonthString(joinDateStart);
+  const pauseRanges = parsePauseRanges((student as any).pauseHistory);
 
   const rawBillingStart = (student as any).billingStartMonth as string | null | undefined;
   const hasValidBillingStart = Boolean(rawBillingStart && /^\d{4}-\d{2}$/.test(rawBillingStart));
@@ -348,26 +385,28 @@ export function computeStudentBillingLedger(
 
   while (currY < refYear || (currY === refYear && currM <= refMonth0)) {
     const mStr = `${currY}-${String(currM + 1).padStart(2, '0')}`;
-    const { cycleStart, cycleEnd, cycleDueDate, cycleLabel } = getCycleForMonth(joinDay, mStr);
-    const isDue = cycleDueDate <= refDateStart;
-    const cycleFee = standardMonthlyFee !== undefined && standardMonthlyFee !== settings.monthlyFee
-      ? standardMonthlyFee
-      : getMonthlyFeeForMonth(mStr, settings);
+    if (!isMonthPaused(mStr, pauseRanges)) {
+      const { cycleStart, cycleEnd, cycleDueDate, cycleLabel } = getCycleForMonth(joinDay, mStr);
+      const isDue = cycleDueDate <= refDateStart;
+      const cycleFee = standardMonthlyFee !== undefined && standardMonthlyFee !== settings.monthlyFee
+        ? standardMonthlyFee
+        : getMonthlyFeeForMonth(mStr, settings);
 
-    if (isDue) {
-      dueCycles.push({
-        month: mStr,
-        monthLabel: formatMonthLabel(mStr),
-        cycleLabel,
-        cycleStart,
-        cycleEnd,
-        cycleDueDate,
-        isDue: true,
-        expectedAmount: cycleFee,
-        paidAmount: 0,
-        remainingDue: cycleFee,
-        status: 'Pending'
-      });
+      if (isDue) {
+        dueCycles.push({
+          month: mStr,
+          monthLabel: formatMonthLabel(mStr),
+          cycleLabel,
+          cycleStart,
+          cycleEnd,
+          cycleDueDate,
+          isDue: true,
+          expectedAmount: cycleFee,
+          paidAmount: 0,
+          remainingDue: cycleFee,
+          status: 'Pending'
+        });
+      }
     }
 
     currM++;
@@ -446,9 +485,15 @@ export function getStudentMonthFeeStatus(
 
   const { cycleStart, cycleEnd, cycleLabel } = getCycleForMonth(joinDay, monthStr);
 
-  // Status: Not Enrolled (queried month is before joining)
+  const pauseRanges = parsePauseRanges((student as any).pauseHistory);
+  const exitDate = getEffectiveExitDate(student, referenceDate);
+  const isLeftAfterExit =
+    (student.status === 'Vacated' || student.status === 'Deactivated') &&
+    monthStr > toMonthString(exitDate);
+
+  // Status: Not Enrolled (prior to joining, paused between vacate & readmit, or after exit)
   const isBeforeJoining = qYear < joinYear || (qYear === joinYear && qMonth0 < joinMonth0);
-  if (isBeforeJoining) {
+  if (isBeforeJoining || isMonthPaused(monthStr, pauseRanges) || isLeftAfterExit) {
     return {
       status: 'Not Enrolled',
       cycleDueDay: joinDay,
@@ -466,7 +511,7 @@ export function getStudentMonthFeeStatus(
 
   const ledger = computeStudentBillingLedger(student, standardMonthlyFee, referenceDate);
   const oldestUnpaid = ledger.pendingCycles[0]?.month || null;
-  const refMonthStr = toMonthString(referenceDate);
+  const refMonthStr = toMonthString(exitDate);
 
   const rawBillingStart = (student as any).billingStartMonth as string | null | undefined;
   const hasValidBillingStart = Boolean(rawBillingStart && /^\d{4}-\d{2}$/.test(rawBillingStart));

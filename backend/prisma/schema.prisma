@@ -54,10 +54,14 @@ model Student {
   feeStatus               String      @default("Pending") // Paid, Pending
   status                  String      @default("Active")  // Active, On Leave, Vacated, Deactivated
   deactivatedAt           DateTime?
-  // Notice Period / Departure
+  // Notice Period / Departure / Exit Settlement
   isOnNotice              Boolean     @default(false)
   noticeVacateDate        DateTime?
   noticeReason            String?
+  vacatedAt               DateTime?
+  vacateReason            String?
+  exitSettlementSummary   String?     // JSON snapshot of final checkout settlement & refund
+  pauseHistory            String?     // JSON array of vacated gaps [{ from: "YYYY-MM", to: "YYYY-MM" }] skipped on readmit
 
   createdAt               DateTime    @default(now())
   updatedAt               DateTime    @updatedAt

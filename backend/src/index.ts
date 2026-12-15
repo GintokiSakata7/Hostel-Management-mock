@@ -26,8 +26,8 @@ import {
   getReminderScheduleSettings,
   updateReminderScheduleTime
 } from './services/reminderScheduler';
-import { calculateStudentDueStatus, getStudentMonthFeeStatus, computeStudentBillingLedger, getMonthlyFeeForMonth, resolveInitialLedgerSnapshot, getOrdinal, formatMonthLabel, getCycleForMonth, toMonthString } from './services/billingHelper';
-import { generateFeeReceiptPDFBuffer } from './services/pdfService';
+import { calculateStudentDueStatus, getStudentMonthFeeStatus, computeStudentBillingLedger, getMonthlyFeeForMonth, resolveInitialLedgerSnapshot, getOrdinal, formatMonthLabel, getCycleForMonth, toMonthString, addMonths } from './services/billingHelper';
+import { generateFeeReceiptPDFBuffer, generateExitSettlementPDFBuffer } from './services/pdfService';
 import { sendPaymentReceiptEmail, sendEmail } from './services/emailService';
 import { createFinanceRouter } from './routes/financeRoutes';
 import { initSettings, readSettings, saveSettings } from './services/settingsService';
@@ -60,6 +60,31 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 const prisma = new PrismaClient();
+
+function parseExitSettlement(raw?: string | null) {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function generateNextReceiptNo(db: any, storageMonth: string): Promise<string> {
+  const prefix = storageMonth.substring(2, 4) + storageMonth.substring(5, 7);
+  const lastFee = await db.fee.findFirst({
+    where: { receiptNo: { startsWith: prefix } },
+    orderBy: { receiptNo: 'desc' }
+  });
+  let nextNum = 1;
+  if (lastFee && lastFee.receiptNo) {
+    const parts = String(lastFee.receiptNo).split('-');
+    if (parts.length === 2 && !isNaN(parseInt(parts[1], 10))) {
+      nextNum = parseInt(parts[1], 10) + 1;
+    }
+  }
+  return `${prefix}-${nextNum.toString().padStart(3, '0')}`;
+}
 
 // Enforce admin authentication on all /api/* endpoints except explicit public gates
 const PUBLIC_API_ROUTES = new Set([
@@ -1004,6 +1029,9 @@ app.get('/api/students', async (req, res) => {
       pincode: s.pincode,
       status: s.status,
       deactivatedAt: (s as any).deactivatedAt ? (s as any).deactivatedAt.toISOString() : null,
+      vacatedAt: (s as any).vacatedAt ? (s as any).vacatedAt.toISOString().split('T')[0] : null,
+      vacateReason: (s as any).vacateReason || null,
+      exitSettlement: parseExitSettlement((s as any).exitSettlementSummary),
       // Notice Period / Departure details
       isOnNotice: (s as any).isOnNotice || false,
       noticeVacateDate: (s as any).noticeVacateDate ? (s as any).noticeVacateDate.toISOString().split('T')[0] : null,
@@ -1222,39 +1250,324 @@ app.put('/api/students/:id/notice', async (req, res) => {
   }
 });
 
-app.put('/api/students/:id/vacate', async (req, res) => {
+// Exit settlement preview (live calculation up to target exit date)
+app.get('/api/students/:id/exit-settlement-preview', async (req, res) => {
   try {
-    const { id } = req.params;
-    await prisma.bed.updateMany({
-      where: { studentId: id },
-      data: { studentId: null, status: 'available' }
-    });
-    const student = await prisma.student.update({
+    const id = String(req.params.id);
+    const { exitDate } = req.query as { exitDate?: string };
+    const student = await prisma.student.findUnique({
       where: { id },
-      data: {
-        status: 'Vacated',
-        isOnNotice: false
+      include: {
+        beds: { include: { room: { include: { building: true } } } },
+        fees: true
       }
     });
-    res.json({ success: true, student });
+    if (!student) {
+      return res.status(404).json({ success: false, error: 'Student not found' });
+    }
+
+    const parsedDate = exitDate ? new Date(exitDate) : (student.noticeVacateDate ? new Date(student.noticeVacateDate) : new Date());
+    const refDate = isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+    const settings = readSettings();
+    const monthlyFee = Number(settings.monthlyFee) || 6000;
+    const ledger = computeStudentBillingLedger(student, monthlyFee, refDate);
+    const bed = student.beds[0] || null;
+    const advanceHeld = Number((student as any).securityDeposit) || 0;
+    const rentCredit = Number(ledger.advanceCredit) || 0;
+    const pendingDue = Number(ledger.totalRemainingDue) || 0;
+    const totalCredits = advanceHeld + rentCredit;
+
+    return res.json({
+      success: true,
+      preview: {
+        studentId: student.id,
+        studentName: student.name,
+        roomName: bed ? `${bed.room.roomNumber} (${bed.room.building?.name || ''})` : 'Unallocated',
+        dateOfJoining: student.dateOfJoining ? student.dateOfJoining.toISOString().split('T')[0] : null,
+        suggestedExitDate: refDate.toISOString().split('T')[0],
+        isOnNotice: Boolean(student.isOnNotice),
+        noticeReason: student.noticeReason || '',
+        pendingDue,
+        pendingMonthsCount: ledger.pendingCycles.length,
+        pendingCycles: ledger.pendingCycles.map(c => ({ month: c.month, monthLabel: c.monthLabel, remainingDue: c.remainingDue })),
+        advanceHeld,
+        rentCredit,
+        totalCredits,
+        netBalance: totalCredits - pendingDue
+      }
+    });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Download Checkout & Final No-Dues Settlement PDF
+app.get('/api/students/:id/exit-settlement-pdf', async (req, res) => {
+  try {
+    const id = String(req.params.id);
+    const student = await prisma.student.findUnique({
+      where: { id },
+      include: {
+        beds: { include: { room: { include: { building: true } } } },
+        fees: true
+      }
+    });
+    if (!student) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+
+    const settings = readSettings();
+    const saved = parseExitSettlement((student as any).exitSettlementSummary);
+    const bed = student.beds[0] || null;
+    const exitDateObj = saved?.exitDate
+      ? new Date(saved.exitDate)
+      : ((student as any).vacatedAt ? new Date((student as any).vacatedAt) : new Date());
+    const ledger = computeStudentBillingLedger(student, Number(settings.monthlyFee) || 6000, exitDateObj);
+
+    const pdfBuffer = await generateExitSettlementPDFBuffer({
+      settlementNo: saved?.settlementNo || `EXT-${student.id.slice(0, 8).toUpperCase()}`,
+      studentName: student.name,
+      studentPhone: student.phone,
+      rollNumber: student.rollNumber,
+      course: `${student.course} (${student.year})`,
+      roomName: saved?.roomName || (bed ? `${bed.room.roomNumber} (${bed.room.building?.name || ''})` : 'Unallocated'),
+      joiningDate: student.dateOfJoining ? student.dateOfJoining.toLocaleDateString('en-IN') : 'N/A',
+      exitDate: exitDateObj.toLocaleDateString('en-IN'),
+      vacateReason: saved?.vacateReason || (student as any).vacateReason || student.noticeReason || 'Vacated Hostel',
+      pendingDueBefore: saved?.pendingDueBefore ?? ledger.totalRemainingDue,
+      damageDeduction: saved?.damageDeduction ?? 0,
+      deductionNotes: saved?.deductionNotes ?? null,
+      advanceHeldBefore: saved?.advanceHeldBefore ?? (Number((student as any).securityDeposit) || 0),
+      rentCreditBefore: saved?.rentCreditBefore ?? ledger.advanceCredit,
+      advanceAppliedToDue: saved?.advanceAppliedToDue ?? 0,
+      collectedAmount: saved?.collectedAmount ?? 0,
+      refundedAmount: saved?.refundedAmount ?? 0,
+      remainingDueAfter: saved?.remainingDueAfter ?? ledger.totalRemainingDue,
+      settlementMethod: saved?.settlementMethod || 'Cash',
+      transactionRef: saved?.transactionRef || null,
+      hostelName: settings.hostelName,
+      hostelPhone: settings.hostelPhone,
+      hostelEmail: settings.hostelEmail,
+      hostelAddress: settings.hostelAddress
+    });
+
+    const safeName = student.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename=No_Dues_Settlement_${safeName}.pdf`);
+    res.send(pdfBuffer);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to generate settlement PDF: ' + err.message });
+  }
+});
+
+// Full Checkout & Final Settlement on Vacate
+app.put('/api/students/:id/vacate', async (req, res) => {
+  try {
+    const id = String(req.params.id);
+    const {
+      vacateDate,
+      vacateReason,
+      damageDeduction = 0,
+      deductionNotes = '',
+      applyAdvanceToDues = true,
+      collectFinalPayment = false,
+      issueRefund = true,
+      settlementMethod = 'Cash',
+      transactionRef = '',
+      recordRefundInFinance = false
+    } = req.body || {};
+
+    const studentRecord = await prisma.student.findUnique({
+      where: { id },
+      include: {
+        beds: { include: { room: { include: { building: true } } } },
+        fees: true
+      }
+    });
+    if (!studentRecord) {
+      return res.status(404).json({ success: false, error: 'Student not found' });
+    }
+
+    const parsedExit = vacateDate ? new Date(vacateDate) : new Date();
+    const exitDateObj = isNaN(parsedExit.getTime()) ? new Date() : parsedExit;
+    const settings = readSettings();
+    const monthlyFee = Number(settings.monthlyFee) || 6000;
+    const ledger = computeStudentBillingLedger(studentRecord, monthlyFee, exitDateObj);
+    const bed = studentRecord.beds[0] || null;
+    const roomLabel = bed ? `${bed.room.roomNumber} (${bed.room.building?.name || ''})` : 'Unallocated';
+
+    const pendingDueBefore = Math.max(0, Number(ledger.totalRemainingDue) || 0);
+    const rentCreditBefore = Math.max(0, Number(ledger.advanceCredit) || 0);
+    const advanceHeldBefore = Math.max(0, Number((studentRecord as any).securityDeposit) || 0);
+    const deduction = Math.max(0, Math.round(Number(damageDeduction) || 0));
+
+    let advanceRemaining = advanceHeldBefore;
+    let advanceForDamages = 0;
+    let advanceAppliedToDue = 0;
+    if (applyAdvanceToDues && advanceRemaining > 0) {
+      if (deduction > 0) {
+        advanceForDamages = Math.min(advanceRemaining, deduction);
+        advanceRemaining -= advanceForDamages;
+      }
+      if (pendingDueBefore > 0 && advanceRemaining > 0) {
+        advanceAppliedToDue = Math.min(advanceRemaining, pendingDueBefore);
+        advanceRemaining -= advanceAppliedToDue;
+      }
+    }
+
+    const unpaidRentAfterAdvance = Math.max(0, pendingDueBefore - advanceAppliedToDue);
+    const unpaidDamagesAfterAdvance = Math.max(0, deduction - advanceForDamages);
+    const totalRemainingCharges = unpaidRentAfterAdvance + unpaidDamagesAfterAdvance;
+    const netSurplus = Math.max(0, (advanceHeldBefore + rentCreditBefore) - (pendingDueBefore + deduction));
+
+    let collectedAmount = 0;
+    let collectedForRent = 0;
+    if (collectFinalPayment && totalRemainingCharges > 0) {
+      collectedAmount = totalRemainingCharges;
+      collectedForRent = unpaidRentAfterAdvance;
+    }
+
+    const refundedAmount = netSurplus > 0 && issueRefund ? netSurplus : 0;
+    const finalSecurityDeposit = refundedAmount > 0 ? 0 : advanceRemaining;
+    const remainingDueAfter = Math.max(0, unpaidRentAfterAdvance - collectedForRent);
+    const exitMonthStr = toMonthString(exitDateObj);
+    const oldestPendingMonth = ledger.pendingCycles[0]?.month || exitMonthStr;
+    const cleanMethod = settlementMethod === 'UPI' ? 'UPI' : 'Cash';
+    const settlementNo = `EXT-${exitMonthStr.replace('-', '').slice(2)}-${studentRecord.id.slice(0, 4).toUpperCase()}`;
+
+    const summary = {
+      settlementNo,
+      exitDate: exitDateObj.toISOString().split('T')[0],
+      vacateReason: String(vacateReason || studentRecord.noticeReason || '').trim() || 'Vacated Hostel',
+      roomName: roomLabel,
+      pendingDueBefore,
+      damageDeduction: deduction,
+      deductionNotes: String(deductionNotes || '').trim() || null,
+      advanceHeldBefore,
+      rentCreditBefore,
+      advanceAppliedToDue,
+      collectedAmount,
+      refundedAmount,
+      remainingDueAfter,
+      settlementMethod: refundedAmount > 0 || collectedAmount > 0 ? cleanMethod : (advanceAppliedToDue > 0 ? 'Advance' : 'None'),
+      transactionRef: String(transactionRef || '').trim() || null,
+      settledAt: new Date().toISOString()
+    };
+
+    const updatedStudent = await prisma.$transaction(async (tx) => {
+      if (advanceAppliedToDue > 0) {
+        const receiptNo = await generateNextReceiptNo(tx, oldestPendingMonth === 'OPENING' ? exitMonthStr : oldestPendingMonth);
+        await tx.fee.create({
+          data: {
+            studentId: id,
+            month: oldestPendingMonth,
+            amount: advanceAppliedToDue,
+            method: 'Advance',
+            status: 'Completed',
+            date: exitDateObj,
+            receiptNo
+          } as any
+        });
+      }
+
+      if (collectedForRent > 0) {
+        const receiptNo = await generateNextReceiptNo(tx, oldestPendingMonth === 'OPENING' ? exitMonthStr : oldestPendingMonth);
+        await tx.fee.create({
+          data: {
+            studentId: id,
+            month: oldestPendingMonth,
+            amount: collectedForRent,
+            method: cleanMethod,
+            transactionRef: String(transactionRef || '').trim() || null,
+            status: 'Completed',
+            date: exitDateObj,
+            receiptNo
+          } as any
+        });
+      }
+
+      if (refundedAmount > 0 && recordRefundInFinance) {
+        await (tx as any).expense.create({
+          data: {
+            title: `Advance Refund - ${studentRecord.name}`,
+            category: 'Advance Refund',
+            amount: refundedAmount,
+            date: exitDateObj,
+            paymentMethod: cleanMethod,
+            vendor: studentRecord.name,
+            notes: `Checkout refund${summary.deductionNotes ? ` (${summary.deductionNotes})` : ''}`,
+            buildingId: bed?.room?.buildingId || null
+          }
+        });
+      }
+
+      await tx.bed.updateMany({
+        where: { studentId: id },
+        data: { studentId: null, status: 'available' }
+      });
+
+      return tx.student.update({
+        where: { id },
+        data: {
+          status: 'Vacated',
+          vacatedAt: exitDateObj,
+          vacateReason: summary.vacateReason,
+          exitSettlementSummary: JSON.stringify(summary),
+          isOnNotice: false,
+          securityDeposit: finalSecurityDeposit,
+          feeStatus: remainingDueAfter === 0 ? 'Paid' : 'Pending'
+        } as any
+      });
+    });
+
+    invalidateFinanceCache();
+    res.json({ success: true, student: updatedStudent, summary });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
 app.put('/api/students/:id/readmit', async (req, res) => {
   try {
-    const { id } = req.params;
+    const id = String(req.params.id);
+    const existing = await prisma.student.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Student not found' });
+    }
+
+    let nextPauseHistoryRaw = (existing as any).pauseHistory as string | null;
+    const vacatedAt = (existing as any).vacatedAt ? new Date((existing as any).vacatedAt) : null;
+    const now = new Date();
+    if (vacatedAt && !isNaN(vacatedAt.getTime())) {
+      const gapStart = addMonths(toMonthString(vacatedAt), 1);
+      const gapEnd = toMonthString(now);
+      if (gapStart < gapEnd) {
+        let ranges: Array<{ from: string; to: string }> = [];
+        try {
+          const parsed = nextPauseHistoryRaw ? JSON.parse(nextPauseHistoryRaw) : [];
+          if (Array.isArray(parsed)) ranges = parsed;
+        } catch {
+          ranges = [];
+        }
+        ranges.push({ from: gapStart, to: gapEnd });
+        nextPauseHistoryRaw = JSON.stringify(ranges);
+      }
+    }
+
     const student = await prisma.student.update({
       where: { id },
       data: {
         status: 'Active',
-        deactivatedAt: null
-      }
+        deactivatedAt: null,
+        vacatedAt: null,
+        vacateReason: null,
+        exitSettlementSummary: null,
+        pauseHistory: nextPauseHistoryRaw
+      } as any
     });
     res.json({ success: true, student });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
@@ -1757,19 +2070,7 @@ app.post('/api/fees/pay', async (req, res) => {
 
     let fee;
     // Generate a static receipt number YYMM-XXX based on the fee's storageMonth (e.g. 2609-001)
-    const prefix = storageMonth.substring(2, 4) + storageMonth.substring(5, 7); // "2026-09" -> "2609"
-    
-    // Find the latest receipt in this month to increment
-    const lastFee = await prisma.fee.findFirst({
-      where: { receiptNo: { startsWith: prefix } },
-      orderBy: { receiptNo: 'desc' }
-    });
-    let nextNum = 1;
-    if (lastFee && lastFee.receiptNo) {
-      const parts = lastFee.receiptNo.split('-');
-      if (parts.length === 2) nextNum = parseInt(parts[1], 10) + 1;
-    }
-    const generatedReceiptNo = `${prefix}-${nextNum.toString().padStart(3, '0')}`;
+    const generatedReceiptNo = await generateNextReceiptNo(prisma, storageMonth);
 
     if (existing && existing.status === 'Pending') {
       fee = await prisma.fee.update({

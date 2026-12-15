@@ -2,13 +2,15 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   Search, UserPlus, Edit2, Trash2, X, IndianRupee, Calendar, Printer,
   User, Users, BedDouble, Phone, Mail, Shield, ChevronDown, ChevronUp, Clock, Send, MessageSquare, PhoneCall,
-  Upload, FileText, Camera, CheckCircle, Eye, ExternalLink, UserMinus, RotateCcw, UserCheck, Archive
+  Upload, FileText, Camera, CheckCircle, Eye, ExternalLink, UserMinus, RotateCcw, UserCheck, Archive, Download
 } from 'lucide-react';
 import Modal from '../components/Modal';
 import ConfirmModal from '../components/ConfirmModal';
 import ParentReminderModal from '../components/ParentReminderModal';
+import VacateSettlementModal from '../components/VacateSettlementModal';
 import { useToast } from '../components/ToastContext';
 import { PrintReceiptModal } from './Fees';
+import { downloadProtectedFile } from '../utils/authSession';
 
 import { useSettings } from '../components/SettingsContext';
 import { useBuilding } from '../components/BuildingContext';
@@ -253,7 +255,7 @@ function PaymentModal({ student, selectedMonth, onClose, onSuccess }: { student:
   );
 }
 
-function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobile, onSendReminder, onPreviewDoc }: { student: any; selectedMonth: string; onClose: () => void; onRefresh: () => void; isMobile: boolean; onSendReminder?: (student: any) => void; onPreviewDoc: (url: string) => void }) {
+function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobile, onSendReminder, onPreviewDoc, onCheckout }: { student: any; selectedMonth: string; onClose: () => void; onRefresh: () => void; isMobile: boolean; onSendReminder?: (student: any) => void; onPreviewDoc: (url: string) => void; onCheckout?: (student: any) => void }) {
   const [activeTab, setActiveTab] = useState<'overview' | 'docs' | 'notice' | 'history'>('overview');
   const { showToast } = useToast();
   const { settings } = useSettings();
@@ -788,7 +790,17 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
                   </div>
                 )}
 
-                <div style={{ textAlign: 'right', marginTop: 6 }}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
+                  {student.status !== 'Vacated' && onCheckout && (
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={() => onCheckout(student)}
+                      style={{ padding: '8px 16px', fontSize: '0.84rem', color: '#f97316', borderColor: 'rgba(249,115,22,0.35)' }}
+                    >
+                      <UserMinus size={14} /> Checkout &amp; Final Settle
+                    </button>
+                  )}
                   <button 
                     type="button" 
                     className="primary-btn" 
@@ -1760,6 +1772,7 @@ export default function Students() {
     setReminderStudent({ id: studentId, name: student.name });
   };
 
+  const [vacatingStudent, setVacatingStudent] = useState<any>(null);
   const [confirmState, setConfirmState] = useState<{
     isOpen: boolean;
     title: string;
@@ -1770,33 +1783,20 @@ export default function Students() {
   } | null>(null);
 
   const handleVacateStudent = (student: any) => {
-    const heldAdv = Number(student.securityDeposit) || 0;
-    const pendingDue = Number(student.totalPendingAmount) || 0;
-    const net = heldAdv - pendingDue;
-    const settleNote = (heldAdv > 0 || pendingDue > 0)
-      ? ` [Settlement: Advance Held ₹${heldAdv.toLocaleString('en-IN')} vs Due ₹${pendingDue.toLocaleString('en-IN')} → ${net > 0 ? `Refund ₹${net.toLocaleString('en-IN')}` : net < 0 ? `Collect ₹${Math.abs(net).toLocaleString('en-IN')}` : 'Balanced ₹0'}]`
-      : '';
-    setConfirmState({
-      isOpen: true,
-      title: 'Remove Student from Hostel',
-      message: `Remove ${student.name} from hostel? They will be unallocated from room ${student.room} and moved to the Vacated Residents tab.${settleNote}`,
-      confirmText: 'Remove & Vacate',
-      variant: 'warning',
-      onConfirm: async () => {
-        setConfirmState(null);
-        try {
-          const res = await fetch(`/api/students/${student.dbId}/vacate`, { method: 'PUT' });
-          if (res.ok) {
-            showToast(`${student.name} removed from hostel and room unallocated`, 'success');
-            fetchStudents();
-          } else {
-            showToast('Failed to remove student', 'error');
-          }
-        } catch (e: any) {
-          showToast('Vacate error: ' + e.message, 'error');
-        }
-      }
-    });
+    setVacatingStudent(student);
+  };
+
+  const handleDownloadSettlementPdf = async (student: any) => {
+    const safeName = String(student.name || 'Resident').replace(/[^a-zA-Z0-9_-]/g, '_');
+    try {
+      await downloadProtectedFile(
+        `/api/students/${student.dbId}/exit-settlement-pdf`,
+        `No_Dues_Settlement_${safeName}.pdf`
+      );
+      showToast('Settlement PDF downloaded!', 'success');
+    } catch (e: any) {
+      showToast(e.message || 'Failed to download settlement PDF', 'error');
+    }
   };
 
   const handleReadmitStudent = (student: any) => {
@@ -2176,7 +2176,20 @@ export default function Students() {
                       </span>
                     )}
                     {student.status === 'Vacated' && (
-                      <span style={{ fontSize: '0.7rem', color: '#ef4444', fontWeight: 600, display: 'block', marginTop: '2px' }}>Vacated / Left</span>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 2 }}>
+                        <span style={{ fontSize: '0.7rem', color: '#ef4444', fontWeight: 600 }}>
+                          Vacated {student.vacatedAt ? `· ${student.vacatedAt}` : '/ Left'}
+                        </span>
+                        {student.exitSettlement && (
+                          <span style={{ fontSize: '0.67rem', color: (student.exitSettlement.remainingDueAfter || 0) > 0 ? '#f87171' : '#4ade80', fontWeight: 600 }}>
+                            {student.exitSettlement.refundedAmount > 0
+                              ? `Refunded ₹${Number(student.exitSettlement.refundedAmount).toLocaleString('en-IN')}`
+                              : (student.exitSettlement.remainingDueAfter || 0) > 0
+                                ? `₹${Number(student.exitSettlement.remainingDueAfter).toLocaleString('en-IN')} Unsettled`
+                                : 'No-Dues Settled'}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </td>
                   <td data-label="Fee Status">
@@ -2257,6 +2270,14 @@ export default function Students() {
                       {/* ACTIONS FOR VACATED RESIDENTS */}
                       {residentTab === 'vacated' && (
                         <>
+                          <button
+                            className="icon-btn-small"
+                            title={`Download Checkout Settlement PDF for ${student.name}`}
+                            onClick={() => handleDownloadSettlementPdf(student)}
+                            style={{ color: '#38bdf8' }}
+                          >
+                            <Download size={15} />
+                          </button>
                           <button 
                             className="icon-btn-small" 
                             title={`Re-admit ${student.name} to Active Residents`} 
@@ -2381,9 +2402,20 @@ export default function Students() {
                           </span>
                         )
                       ) : (
-                        <span style={{ fontSize: '0.68rem', padding: '3px 8px', borderRadius: 8, background: 'rgba(239,68,68,0.15)', color: '#ef4444', fontWeight: 700, flexShrink: 0 }}>
-                          Vacated
-                        </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3, flexShrink: 0 }}>
+                          <span style={{ fontSize: '0.68rem', padding: '3px 8px', borderRadius: 8, background: 'rgba(239,68,68,0.15)', color: '#ef4444', fontWeight: 700 }}>
+                            Vacated{student.vacatedAt ? ` · ${student.vacatedAt}` : ''}
+                          </span>
+                          {student.exitSettlement && (
+                            <span style={{ fontSize: '0.66rem', color: (student.exitSettlement.remainingDueAfter || 0) > 0 ? '#f87171' : '#4ade80', fontWeight: 700 }}>
+                              {student.exitSettlement.refundedAmount > 0
+                                ? `Refunded ₹${Number(student.exitSettlement.refundedAmount).toLocaleString('en-IN')}`
+                                : (student.exitSettlement.remainingDueAfter || 0) > 0
+                                  ? `₹${Number(student.exitSettlement.remainingDueAfter).toLocaleString('en-IN')} Due`
+                                  : 'No-Dues Settled'}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -2624,6 +2656,24 @@ export default function Students() {
                   ) : (
                     <>
                       <button
+                        onClick={(e) => { e.stopPropagation(); handleDownloadSettlementPdf(student); }}
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 8,
+                          background: 'rgba(56,189,248,0.1)',
+                          border: '1px solid rgba(56,189,248,0.3)',
+                          color: '#38bdf8',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer'
+                        }}
+                        title="Settlement PDF"
+                      >
+                        <Download size={14} />
+                      </button>
+                      <button
                         onClick={(e) => { e.stopPropagation(); handleReadmitStudent(student); }}
                         style={{
                           flex: 1,
@@ -2696,6 +2746,14 @@ export default function Students() {
           onRefresh={() => { fetchStudents(); setViewingStudent(null); }} 
           onSendReminder={handleSendIndividualReminder}
           onPreviewDoc={(url) => setPreviewDocUrl(url)}
+          onCheckout={(s) => { setViewingStudent(null); setVacatingStudent(s); }}
+        />
+      )}
+      {vacatingStudent && (
+        <VacateSettlementModal
+          student={vacatingStudent}
+          onClose={() => setVacatingStudent(null)}
+          onCompleted={fetchStudents}
         />
       )}
       {showForm && (
