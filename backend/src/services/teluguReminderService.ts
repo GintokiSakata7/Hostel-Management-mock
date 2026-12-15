@@ -27,7 +27,10 @@ const voiceCache = new Map<string, { buffer: Buffer; createdAt: number }>();
  */
 export function buildWhatsAppLink(phone?: string | null, messageText?: string): string | null {
   if (!phone) return null;
-  const digits = String(phone).replace(/\D/g, '');
+  let digits = String(phone).replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
   if (digits.length < 10) return null;
   const normalized = digits.length === 10 ? `91${digits}` : digits;
   const textParam = messageText ? `?text=${encodeURIComponent(messageText)}` : '';
