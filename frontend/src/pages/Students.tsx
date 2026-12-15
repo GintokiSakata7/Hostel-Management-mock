@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Search, UserPlus, Edit2, Trash2, X, IndianRupee, Calendar, Printer,
   User, Users, BedDouble, Phone, Mail, Shield, ChevronDown, ChevronUp, Clock, Send, MessageSquare, PhoneCall,
@@ -8,6 +9,7 @@ import Modal from '../components/Modal';
 import ConfirmModal from '../components/ConfirmModal';
 import ParentReminderModal from '../components/ParentReminderModal';
 import VacateSettlementModal from '../components/VacateSettlementModal';
+import RoomBedPickerPanel from '../components/RoomBedPickerPanel';
 import { useToast } from '../components/ToastContext';
 import { PrintReceiptModal } from './Fees';
 import { downloadProtectedFile } from '../utils/authSession';
@@ -865,7 +867,7 @@ const F = ({ label, col, hint, error, children }: { label: string; col?: boolean
   </div>
 );
 
-function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc }: { student: any; onClose: () => void; onSave: () => void; isMobile: boolean; onPreviewDoc: (url: string) => void }) {
+function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc, onOpenRoomsPage }: { student: any; onClose: () => void; onSave: () => void; isMobile: boolean; onPreviewDoc: (url: string) => void; onOpenRoomsPage: () => void }) {
   const { showToast } = useToast();
   const { settings } = useSettings();
   const monthlyFee = Number(settings?.monthlyFee) || 6999;
@@ -875,6 +877,7 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc }: { s
   const feeEffectiveMonth = settings?.feeEffectiveMonth || '2026-11';
 
   const todayStr = new Date().toISOString().split('T')[0];
+  const [createdStudentForRoom, setCreatedStudentForRoom] = useState<{ id: string; name: string } | null>(null);
 
   const [form, setForm] = useState(
     student
@@ -1119,9 +1122,15 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc }: { s
         body: JSON.stringify(payload)
       });
       if (res.ok) {
-        showToast(student ? 'Student updated successfully!' : 'Student added successfully!', 'success');
+        const created = await res.json().catch(() => ({}));
         onSave();
-        onClose();
+        if (!student && created?.id) {
+          showToast('Student added! Now assign a room & bed.', 'success');
+          setCreatedStudentForRoom({ id: created.id, name: created.name || form.name });
+        } else {
+          showToast('Student updated successfully!', 'success');
+          onClose();
+        }
       } else {
         const err = await res.json();
         showToast(err.error || 'Failed to save student', 'error');
@@ -1191,15 +1200,44 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc }: { s
 
         {/* Modal Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexShrink: 0 }}>
-          <h2 style={{ margin: 0, fontSize: isMobile ? '1.15rem' : '1.3rem', fontWeight: 800, color: 'var(--text-main)' }}>
-            {student ? 'Edit Student' : 'Add New Student'}
-          </h2>
+          <div>
+            <h2 style={{ margin: 0, fontSize: isMobile ? '1.15rem' : '1.3rem', fontWeight: 800, color: 'var(--text-main)' }}>
+              {createdStudentForRoom
+                ? `Allocate Room · ${createdStudentForRoom.name}`
+                : student
+                  ? 'Edit Student'
+                  : 'Add New Student'}
+            </h2>
+            {!student && (
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                {createdStudentForRoom ? 'Step 2 of 2 · Assign a vacant bed (optional)' : 'Step 1 of 2 · Resident details & initial fee ledger'}
+              </div>
+            )}
+          </div>
           <button className="icon-btn-small" onClick={onClose} aria-label="Close modal">
             <X size={18} />
           </button>
         </div>
 
-        {/* Scrollable Form Body */}
+        {/* Step 2: Inline Room & Bed Allocation Panel */}
+        {createdStudentForRoom ? (
+          <div style={{ overflowY: 'auto', WebkitOverflowScrolling: 'touch', flex: 1, minHeight: 0 }}>
+            <RoomBedPickerPanel
+              student={createdStudentForRoom}
+              showSuccessBanner
+              onAllocated={() => {
+                onSave();
+                onClose();
+              }}
+              onClose={onClose}
+              onOpenRoomsPage={() => {
+                onClose();
+                onOpenRoomsPage();
+              }}
+            />
+          </div>
+        ) : (
+        /* Scrollable Form Body */
         <form
           onSubmit={handleSubmit}
           noValidate
@@ -1716,10 +1754,11 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc }: { s
               style={{ flex: 1.5, minHeight: 42, justifyContent: 'center' }}
               disabled={saving || Object.values(uploadingDocs).some(Boolean)}
             >
-              {saving ? 'Saving…' : student ? '✓ Update Student' : '+ Add Student'}
+              {saving ? 'Saving…' : student ? '✓ Update Student' : 'Next: Allocate Room →'}
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );
@@ -1727,6 +1766,7 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc }: { s
 
 // ─── Main Students Component ──────────────────────────────────────────────────
 export default function Students() {
+  const navigate = useNavigate();
   const { showToast } = useToast();
   const { settings } = useSettings();
   const { selectedBuildingId } = useBuilding();
@@ -1741,6 +1781,7 @@ export default function Students() {
 
   const [showForm, setShowForm] = useState(false);
   const [editingStudent, setEditingStudent] = useState<any>(null);
+  const [allocatingStudent, setAllocatingStudent] = useState<{ id: string; name: string } | null>(null);
   const [viewingStudent, setViewingStudent] = useState<any>(null);
   const [payingStudent, setPayingStudent] = useState<any>(null);
   const [reminderStudent, setReminderStudent] = useState<{ id: string; name: string } | null>(null);
@@ -2159,6 +2200,30 @@ export default function Students() {
                   <td data-label="Room / Status">
                     {student.room !== 'Unallocated' ? (
                       <div style={{ fontWeight: 500 }}>{student.room}</div>
+                    ) : residentTab === 'active' ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAllocatingStudent({ id: student.dbId, name: student.name });
+                        }}
+                        title="Click to allocate room & bed"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '3px 8px',
+                          borderRadius: '6px',
+                          background: 'rgba(249, 115, 22, 0.12)',
+                          border: '1px dashed rgba(249, 115, 22, 0.45)',
+                          color: 'var(--primary)',
+                          fontSize: '0.73rem',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <BedDouble size={12} /> Assign Room
+                      </button>
                     ) : (
                       <span style={{
                         display: 'inline-flex',
@@ -2420,16 +2485,52 @@ export default function Students() {
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: 4, flexWrap: 'wrap' }}>
-                      <span style={{
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        color: student.room !== 'Unallocated' ? 'var(--primary)' : 'var(--danger)',
-                        background: student.room !== 'Unallocated' ? 'rgba(249,115,22,0.12)' : 'rgba(239,68,68,0.12)',
-                        padding: '2px 8px',
-                        borderRadius: 6
-                      }}>
-                        🏠 {student.room !== 'Unallocated' ? `Room ${student.room}` : 'Unallocated'}
-                      </span>
+                      {student.room !== 'Unallocated' ? (
+                        <span style={{
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          color: 'var(--primary)',
+                          background: 'rgba(249,115,22,0.12)',
+                          padding: '2px 8px',
+                          borderRadius: 6
+                        }}>
+                          🏠 Room {student.room}
+                        </span>
+                      ) : residentTab === 'active' ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAllocatingStudent({ id: student.dbId, name: student.name });
+                          }}
+                          style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            color: 'var(--primary)',
+                            background: 'rgba(249,115,22,0.12)',
+                            border: '1px dashed rgba(249,115,22,0.45)',
+                            padding: '2px 8px',
+                            borderRadius: 6,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4
+                          }}
+                        >
+                          <BedDouble size={11} /> Assign Room
+                        </button>
+                      ) : (
+                        <span style={{
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          color: 'var(--danger)',
+                          background: 'rgba(239,68,68,0.12)',
+                          padding: '2px 8px',
+                          borderRadius: 6
+                        }}>
+                          🏠 Unallocated
+                        </span>
+                      )}
 
                       <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
                         {student.course}{student.branch ? ` · ${student.branch}` : ''}
@@ -2763,7 +2864,29 @@ export default function Students() {
           onClose={() => { setShowForm(false); setEditingStudent(null); }} 
           onSave={fetchStudents} 
           onPreviewDoc={(url) => setPreviewDocUrl(url)}
+          onOpenRoomsPage={() => navigate('/rooms')}
         />
+      )}
+      {allocatingStudent && (
+        <Modal
+          isOpen
+          onClose={() => setAllocatingStudent(null)}
+          title={`Allocate Room · ${allocatingStudent.name}`}
+          maxWidth="560px"
+        >
+          <RoomBedPickerPanel
+            student={allocatingStudent}
+            onAllocated={() => {
+              setAllocatingStudent(null);
+              fetchStudents();
+            }}
+            onClose={() => setAllocatingStudent(null)}
+            onOpenRoomsPage={() => {
+              setAllocatingStudent(null);
+              navigate('/rooms');
+            }}
+          />
+        </Modal>
       )}
       {payingStudent && (
         <PaymentModal student={payingStudent} selectedMonth={selectedMonth}
