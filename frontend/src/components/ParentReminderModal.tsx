@@ -129,7 +129,7 @@ export default function ParentReminderModal({
     }
     if (digits.length < 10) return null;
     const normalized = digits.length === 10 ? `91${digits}` : digits;
-    return `https://wa.me/${normalized}?text=${encodeURIComponent(teluguText.trim())}`;
+    return `https://api.whatsapp.com/send/?phone=${normalized}&text=${encodeURIComponent(teluguText.trim())}&type=phone_number&app_absent=0`;
   })();
 
   const handleOpenWhatsAppParent = () => {

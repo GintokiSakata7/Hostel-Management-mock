@@ -33,8 +33,8 @@ export function buildWhatsAppLink(phone?: string | null, messageText?: string): 
   }
   if (digits.length < 10) return null;
   const normalized = digits.length === 10 ? `91${digits}` : digits;
-  const textParam = messageText ? `?text=${encodeURIComponent(messageText)}` : '';
-  return `https://wa.me/${normalized}${textParam}`;
+  const textParam = messageText ? `&text=${encodeURIComponent(messageText)}` : '';
+  return `https://api.whatsapp.com/send/?phone=${normalized}${textParam}&type=phone_number&app_absent=0`;
 }
 
 /**
