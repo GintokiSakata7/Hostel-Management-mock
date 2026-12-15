@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BedDouble, Check, Home, Layers3, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useToast } from './ToastContext';
+import DeleteBuildingModal from './DeleteBuildingModal';
 
 interface EditBuildingModalProps {
   building: any;
@@ -83,6 +84,7 @@ export default function EditBuildingModal({
   const [newRoomCapacity, setNewRoomCapacity] = useState(4);
   const [addingRoom, setAddingRoom] = useState(false);
   const [updatingRoomId, setUpdatingRoomId] = useState<string | null>(null);
+  const [showDeleteBuildingModal, setShowDeleteBuildingModal] = useState(false);
 
   useEffect(() => {
     if (existingFloors.length > 0) {
@@ -253,31 +255,7 @@ export default function EditBuildingModal({
       );
       return;
     }
-    confirmAction({
-      title: 'Delete Building',
-      message: `Permanently delete "${building.name}" along with its ${rooms.length} room(s) and ${totalBeds} empty bed(s)? This cannot be undone.`,
-      confirmText: 'Delete Building',
-      variant: 'danger',
-      onConfirm: async () => {
-        try {
-          const res = await fetch(`/api/buildings/${building.id}`, { method: 'DELETE' });
-          const data = await res.json().catch(() => ({}));
-          if (res.ok) {
-            showToast(`Building "${building.name}" deleted`, 'success');
-            if (onDeleted) {
-              onDeleted();
-            } else {
-              onSuccess();
-              onClose();
-            }
-          } else {
-            showToast(data.error || 'Failed to delete building', 'error');
-          }
-        } catch (e: any) {
-          showToast('Error: ' + e.message, 'error');
-        }
-      }
-    });
+    setShowDeleteBuildingModal(true);
   };
 
   return (
@@ -852,6 +830,31 @@ export default function EditBuildingModal({
           </div>
         </div>
       </div>
+
+      <DeleteBuildingModal
+        building={
+          showDeleteBuildingModal && building
+            ? {
+                id: building.id,
+                name: building.name,
+                roomCount: rooms.length,
+                bedCount: totalBeds,
+                occupiedCount: totalOccupied
+              }
+            : null
+        }
+        onClose={() => setShowDeleteBuildingModal(false)}
+        onDeleted={() => {
+          setShowDeleteBuildingModal(false);
+          if (onDeleted) {
+            onDeleted();
+          } else {
+            onSuccess();
+            onClose();
+          }
+        }}
+        zIndex={3400}
+      />
     </div>
   );
 }

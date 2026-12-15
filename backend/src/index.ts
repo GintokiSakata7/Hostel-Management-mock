@@ -44,10 +44,12 @@ import {
   extractTokenFromRequest,
   hashPassword,
   issuePasswordChangeOtp,
+  issueScopedOtp,
   maskEmail,
   SESSION_COOKIE_NAME,
   verifyPassword,
   verifyPasswordChangeOtp,
+  verifyScopedOtp,
   verifySessionToken
 } from './services/authService';
 
@@ -516,6 +518,37 @@ app.post('/api/admin/logout', (_req, res) => {
   res.json({ success: true });
 });
 
+function escapeEmailHtml(val: string): string {
+  return String(val || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+async function sendSecurityOtpEmail(params: {
+  targetEmail: string;
+  hostel: string;
+  subject: string;
+  heading: string;
+  intro: string;
+  otp: string;
+  plainText: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const { targetEmail, hostel, subject, heading, intro, otp, plainText } = params;
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff; color: #1e293b;">
+      <div style="font-size: 12px; font-weight: 700; color: #f97316; text-transform: uppercase; letter-spacing: 1px;">${escapeEmailHtml(hostel)} Security</div>
+      <h2 style="margin: 8px 0 12px;">${escapeEmailHtml(heading)}</h2>
+      <p style="font-size: 14px; color: #475569; line-height: 1.5;">${escapeEmailHtml(intro)}</p>
+      <div style="margin: 20px 0; padding: 16px; text-align: center; background: #fff7ed; border: 1px dashed #fb923c; border-radius: 10px;">
+        <span style="font-size: 30px; font-weight: 800; letter-spacing: 6px; color: #ea580c;">${otp}</span>
+      </div>
+      <p style="font-size: 12px; color: #64748b;">Valid for 10 minutes. Do not share this code with anyone.</p>
+    </div>
+  `;
+  return sendEmail(targetEmail, subject, plainText, html);
+}
+
 // Send 6-digit Email OTP before changing admin password
 app.post('/api/admin/send-password-otp', async (req, res) => {
   if (!checkRateLimit('otp:admin', 5, 15 * 60 * 1000)) {
@@ -532,21 +565,15 @@ app.post('/api/admin/send-password-otp', async (req, res) => {
 
   const { otp } = issuePasswordChangeOtp(targetEmail);
   const hostel = settings.hostelName || 'VMR Hostel';
-  const subject = `${hostel} - Password Change Verification OTP (${otp})`;
-  const text = `Your 6-digit OTP to change the ${hostel} Admin password is: ${otp}\n\nThis OTP expires in 10 minutes. If you did not request this change, ignore this email and secure your portal.`;
-  const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff; color: #1e293b;">
-      <div style="font-size: 12px; font-weight: 700; color: #f97316; text-transform: uppercase; letter-spacing: 1px;">${hostel} Security</div>
-      <h2 style="margin: 8px 0 12px;">Admin Password Change OTP</h2>
-      <p style="font-size: 14px; color: #475569; line-height: 1.5;">Use the verification code below to confirm changing your administrator password:</p>
-      <div style="margin: 20px 0; padding: 16px; text-align: center; background: #fff7ed; border: 1px dashed #fb923c; border-radius: 10px;">
-        <span style="font-size: 30px; font-weight: 800; letter-spacing: 6px; color: #ea580c;">${otp}</span>
-      </div>
-      <p style="font-size: 12px; color: #64748b;">Valid for 10 minutes. Do not share this code with anyone.</p>
-    </div>
-  `;
-
-  const emailRes = await sendEmail(targetEmail, subject, text, html);
+  const emailRes = await sendSecurityOtpEmail({
+    targetEmail,
+    hostel,
+    subject: `${hostel} - Password Change Verification OTP (${otp})`,
+    heading: 'Admin Password Change OTP',
+    intro: 'Use the verification code below to confirm changing your administrator password:',
+    otp,
+    plainText: `Your 6-digit OTP to change the ${hostel} Admin password is: ${otp}\n\nThis OTP expires in 10 minutes. If you did not request this change, ignore this email and secure your portal.`
+  });
   if (!emailRes.success) {
     return res.status(502).json({
       success: false,
@@ -2475,26 +2502,97 @@ app.put('/api/complaints/:id/status', async (req, res) => {
 
 
 // ─── BUILDING MANAGEMENT ─────────────────────────────────────────────────────
-// Delete a building (only when no active residents occupy its beds)
-app.delete('/api/buildings/:id', async (req, res) => {
-  const { id } = req.params;
-  try {
-    const building = await prisma.building.findUnique({
-      where: { id },
-      include: { rooms: { include: { beds: true } } }
-    });
-    if (!building) {
-      return res.status(404).json({ error: 'Building not found' });
-    }
+async function getBuildingOccupancy(id: string) {
+  const building = await prisma.building.findUnique({
+    where: { id },
+    include: { rooms: { include: { beds: true } } }
+  });
+  if (!building) return null;
+  const occupiedCount = building.rooms.reduce(
+    (sum, room) => sum + room.beds.filter(b => b.status === 'occupied' || Boolean(b.studentId)).length,
+    0
+  );
+  return { building, occupiedCount };
+}
 
-    const occupiedCount = building.rooms.reduce(
-      (sum, room) => sum + room.beds.filter(b => b.status === 'occupied' || Boolean(b.studentId)).length,
-      0
-    );
+// Send 6-digit Email OTP before deleting a building
+app.post('/api/buildings/:id/send-delete-otp', async (req, res) => {
+  const id = String(req.params.id);
+  if (!checkRateLimit(`otp:building-delete:${id}`, 5, 15 * 60 * 1000)) {
+    return res.status(429).json({ success: false, error: 'Too many OTP requests. Please wait a few minutes.' });
+  }
+  try {
+    const found = await getBuildingOccupancy(id);
+    if (!found) {
+      return res.status(404).json({ success: false, error: 'Building not found' });
+    }
+    const { building, occupiedCount } = found;
     if (occupiedCount > 0) {
       return res.status(400).json({
+        success: false,
         error: `Cannot delete "${building.name}". It currently has ${occupiedCount} occupied bed(s). Please vacate or transfer those residents first.`
       });
+    }
+
+    const settings = readSettings();
+    const targetEmail = (settings.hostelEmail || process.env.EMAIL_ADDRESS || '').trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      return res.status(400).json({
+        success: false,
+        error: 'No admin/hostel email configured. Set Hostel Email in Settings first.'
+      });
+    }
+
+    const { otp } = issueScopedOtp(`delete-building:${id}`, targetEmail);
+    const hostel = settings.hostelName || 'VMR Hostel';
+    const emailRes = await sendSecurityOtpEmail({
+      targetEmail,
+      hostel,
+      subject: `${hostel} - Delete Building Verification OTP (${otp})`,
+      heading: 'Confirm Building Deletion',
+      intro: `Use the verification code below to permanently delete building "${building.name}" (${building.rooms.length} room(s)):`,
+      otp,
+      plainText: `Your 6-digit OTP to permanently delete building "${building.name}" (${building.rooms.length} room(s)) in ${hostel} is: ${otp}\n\nThis OTP expires in 10 minutes. If you did not request this, ignore this email.`
+    });
+
+    if (!emailRes.success) {
+      return res.status(502).json({
+        success: false,
+        error: `Failed to send OTP email: ${emailRes.error || 'Email service error'}`
+      });
+    }
+
+    return res.json({
+      success: true,
+      maskedEmail: maskEmail(targetEmail),
+      expiresInMinutes: 10,
+      message: `6-digit OTP sent to ${maskEmail(targetEmail)}`
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Delete a building (requires no occupied beds + valid Email OTP)
+app.delete('/api/buildings/:id', async (req, res) => {
+  const id = String(req.params.id);
+  const otp = String(req.body?.otp ?? req.query?.otp ?? '');
+  try {
+    const found = await getBuildingOccupancy(id);
+    if (!found) {
+      return res.status(404).json({ success: false, error: 'Building not found' });
+    }
+    const { building, occupiedCount } = found;
+    if (occupiedCount > 0) {
+      return res.status(400).json({
+        success: false,
+        error: `Cannot delete "${building.name}". It currently has ${occupiedCount} occupied bed(s). Please vacate or transfer those residents first.`
+      });
+    }
+
+    const otpCheck = verifyScopedOtp(`delete-building:${id}`, otp);
+    if (!otpCheck.valid) {
+      return res.status(400).json({ success: false, error: otpCheck.error });
     }
 
     const roomIds = building.rooms.map(r => r.id);
@@ -2509,7 +2607,7 @@ app.delete('/api/buildings/:id', async (req, res) => {
     invalidateFinanceCache();
     res.json({ success: true, message: `Building "${building.name}" deleted successfully` });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 

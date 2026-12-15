@@ -3,12 +3,14 @@ import { Building2, ChevronDown, Check, Plus, Globe, Trash2 } from 'lucide-react
 import { useBuilding, type Building } from './BuildingContext';
 import { useToast } from './ToastContext';
 import Modal from './Modal';
+import DeleteBuildingModal from './DeleteBuildingModal';
 
 export default function WorkspaceSelector() {
   const { selectedBuildingId, setSelectedBuildingId, buildings, activeBuildingName, fetchBuildings } = useBuilding();
-  const { showToast, confirmAction } = useToast();
+  const { showToast } = useToast();
   const [open, setOpen] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [deletingBuilding, setDeletingBuilding] = useState<Building | null>(null);
   const [newBuildingName, setNewBuildingName] = useState('');
   const [saving, setSaving] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -60,26 +62,7 @@ export default function WorkspaceSelector() {
       return;
     }
     setOpen(false);
-    confirmAction({
-      title: 'Delete Building',
-      message: `Permanently delete "${building.name}" along with its ${building.totalRooms ?? 0} room(s) and ${building.totalBeds ?? 0} empty bed(s)? This cannot be undone.`,
-      confirmText: 'Delete Building',
-      variant: 'danger',
-      onConfirm: async () => {
-        try {
-          const res = await fetch(`/api/buildings/${building.id}`, { method: 'DELETE' });
-          const data = await res.json().catch(() => ({}));
-          if (res.ok) {
-            showToast(`Building "${building.name}" deleted`, 'success');
-            await fetchBuildings();
-          } else {
-            showToast(data.error || 'Failed to delete building', 'error');
-          }
-        } catch (err: any) {
-          showToast('Error: ' + err.message, 'error');
-        }
-      }
-    });
+    setDeletingBuilding(building);
   };
 
   const renderBuildingList = () => (
@@ -308,6 +291,25 @@ export default function WorkspaceSelector() {
           </form>
         </Modal>
       )}
+      {/* Delete Building Confirmation + Email OTP Modal */}
+      <DeleteBuildingModal
+        building={
+          deletingBuilding
+            ? {
+                id: deletingBuilding.id,
+                name: deletingBuilding.name,
+                roomCount: deletingBuilding.totalRooms ?? 0,
+                bedCount: deletingBuilding.totalBeds ?? 0,
+                occupiedCount: Math.max(0, (deletingBuilding.totalBeds ?? 0) - (deletingBuilding.availableBeds ?? 0))
+              }
+            : null
+        }
+        onClose={() => setDeletingBuilding(null)}
+        onDeleted={async () => {
+          setDeletingBuilding(null);
+          await fetchBuildings();
+        }}
+      />
     </>
   );
 }

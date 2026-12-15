@@ -107,43 +107,58 @@ export function extractTokenFromRequest(req: { headers?: Record<string, any> }):
   return null;
 }
 
-// ─── Email OTP Store (single-admin password change verification) ──────────────
-let activeOtp: { hash: string; expiresAt: number; attempts: number; targetEmail: string } | null = null;
+// ─── Scoped Email OTP Store (password change, building deletion, etc.) ───────
+interface ScopedOtpEntry {
+  hash: string;
+  expiresAt: number;
+  attempts: number;
+  targetEmail: string;
+}
+const scopedOtpStore = new Map<string, ScopedOtpEntry>();
 
-export function issuePasswordChangeOtp(targetEmail: string): { otp: string; expiresAt: number } {
+export function issueScopedOtp(scope: string, targetEmail: string): { otp: string; expiresAt: number } {
   const otp = String(crypto.randomInt(100000, 1000000));
   const hash = crypto.createHash('sha256').update(otp).digest('hex');
   const expiresAt = Date.now() + OTP_TTL_MS;
-  activeOtp = { hash, expiresAt, attempts: 0, targetEmail };
+  scopedOtpStore.set(scope, { hash, expiresAt, attempts: 0, targetEmail });
   return { otp, expiresAt };
 }
 
-export function verifyPasswordChangeOtp(otpInput: string): { valid: boolean; error?: string } {
-  if (!activeOtp) {
+export function verifyScopedOtp(scope: string, otpInput: string): { valid: boolean; error?: string } {
+  const entry = scopedOtpStore.get(scope);
+  if (!entry) {
     return { valid: false, error: 'Please request an Email OTP first.' };
   }
-  if (Date.now() > activeOtp.expiresAt) {
-    activeOtp = null;
+  if (Date.now() > entry.expiresAt) {
+    scopedOtpStore.delete(scope);
     return { valid: false, error: 'OTP has expired. Please request a new OTP.' };
   }
-  if (activeOtp.attempts >= 5) {
-    activeOtp = null;
+  if (entry.attempts >= 5) {
+    scopedOtpStore.delete(scope);
     return { valid: false, error: 'Too many invalid OTP attempts. Please request a new OTP.' };
   }
   const cleanOtp = String(otpInput || '').trim();
   if (!/^\d{6}$/.test(cleanOtp)) {
-    activeOtp.attempts += 1;
+    entry.attempts += 1;
     return { valid: false, error: 'Enter a valid 6-digit OTP.' };
   }
   const providedHash = crypto.createHash('sha256').update(cleanOtp).digest('hex');
   const a = Buffer.from(providedHash, 'hex');
-  const b = Buffer.from(activeOtp.hash, 'hex');
+  const b = Buffer.from(entry.hash, 'hex');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    activeOtp.attempts += 1;
+    entry.attempts += 1;
     return { valid: false, error: 'Incorrect Email OTP.' };
   }
-  activeOtp = null; // Consume OTP on success
+  scopedOtpStore.delete(scope); // Consume OTP on success
   return { valid: true };
+}
+
+export function issuePasswordChangeOtp(targetEmail: string): { otp: string; expiresAt: number } {
+  return issueScopedOtp('password-change', targetEmail);
+}
+
+export function verifyPasswordChangeOtp(otpInput: string): { valid: boolean; error?: string } {
+  return verifyScopedOtp('password-change', otpInput);
 }
 
 export function maskEmail(email: string): string {

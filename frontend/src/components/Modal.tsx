@@ -8,9 +8,10 @@ interface ModalProps {
   children: React.ReactNode;
   maxWidth?: string;
   alignTopOnMobile?: boolean;
+  zIndex?: number;
 }
 
-export default function Modal({ isOpen, onClose, title, children, maxWidth, alignTopOnMobile }: ModalProps) {
+export default function Modal({ isOpen, onClose, title, children, maxWidth, alignTopOnMobile, zIndex }: ModalProps) {
   const [isMobile, setIsMobile] = useState(
     typeof window !== 'undefined' ? window.innerWidth <= 768 : false
   );
@@ -78,7 +79,7 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth, alig
         display: 'flex',
         alignItems: shouldAlignTop ? 'flex-start' : (isMobile ? 'flex-end' : 'center'),
         justifyContent: 'center',
-        zIndex: 2500,
+        zIndex: zIndex ?? 2500,
         overflowY: 'auto',
         WebkitOverflowScrolling: 'touch',
         padding: shouldAlignTop
