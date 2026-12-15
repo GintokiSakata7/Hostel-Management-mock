@@ -12,7 +12,7 @@ import VacateSettlementModal from '../components/VacateSettlementModal';
 import RoomBedPickerPanel from '../components/RoomBedPickerPanel';
 import { useToast } from '../components/ToastContext';
 import { PrintReceiptModal } from './Fees';
-import { downloadProtectedFile } from '../utils/authSession';
+import { downloadExitSettlementPdf } from '../utils/authSession';
 
 import { useSettings } from '../components/SettingsContext';
 import { useBuilding } from '../components/BuildingContext';
@@ -1830,8 +1830,8 @@ export default function Students() {
   const handleDownloadSettlementPdf = async (student: any) => {
     const safeName = String(student.name || 'Resident').replace(/[^a-zA-Z0-9_-]/g, '_');
     try {
-      await downloadProtectedFile(
-        `/api/students/${student.dbId}/exit-settlement-pdf`,
+      await downloadExitSettlementPdf(
+        String(student.dbId),
         `No_Dues_Settlement_${safeName}.pdf`
       );
       showToast('Settlement PDF downloaded!', 'success');

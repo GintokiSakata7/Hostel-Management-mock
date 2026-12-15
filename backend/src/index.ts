@@ -1301,62 +1301,77 @@ app.get('/api/students/:id/exit-settlement-preview', async (req, res) => {
   }
 });
 
+async function streamExitSettlementPdf(id: string, res: express.Response) {
+  const cleanId = String(id || '').trim();
+  if (!cleanId) {
+    return res.status(400).json({ error: 'studentId is required' });
+  }
+  const student = await prisma.student.findUnique({
+    where: { id: cleanId },
+    include: {
+      beds: { include: { room: { include: { building: true } } } },
+      fees: true
+    }
+  });
+  if (!student) {
+    return res.status(404).json({ error: 'Student not found' });
+  }
+
+  const settings = readSettings();
+  const saved = parseExitSettlement((student as any).exitSettlementSummary);
+  const bed = student.beds[0] || null;
+  const exitDateObj = saved?.exitDate
+    ? new Date(saved.exitDate)
+    : ((student as any).vacatedAt ? new Date((student as any).vacatedAt) : new Date());
+  const ledger = computeStudentBillingLedger(student, Number(settings.monthlyFee) || 6000, exitDateObj);
+
+  const pdfBuffer = await generateExitSettlementPDFBuffer({
+    settlementNo: saved?.settlementNo || `EXT-${student.id.slice(0, 8).toUpperCase()}`,
+    studentName: student.name,
+    studentPhone: student.phone,
+    rollNumber: student.rollNumber,
+    course: `${student.course} (${student.year})`,
+    roomName: saved?.roomName || (bed ? `${bed.room.roomNumber} (${bed.room.building?.name || ''})` : 'Unallocated'),
+    joiningDate: student.dateOfJoining ? student.dateOfJoining.toLocaleDateString('en-IN') : 'N/A',
+    exitDate: exitDateObj.toLocaleDateString('en-IN'),
+    vacateReason: saved?.vacateReason || (student as any).vacateReason || student.noticeReason || 'Vacated Hostel',
+    pendingDueBefore: saved?.pendingDueBefore ?? ledger.totalRemainingDue,
+    damageDeduction: saved?.damageDeduction ?? 0,
+    deductionNotes: saved?.deductionNotes ?? null,
+    advanceHeldBefore: saved?.advanceHeldBefore ?? (Number((student as any).securityDeposit) || 0),
+    rentCreditBefore: saved?.rentCreditBefore ?? ledger.advanceCredit,
+    advanceAppliedToDue: saved?.advanceAppliedToDue ?? 0,
+    collectedAmount: saved?.collectedAmount ?? 0,
+    refundedAmount: saved?.refundedAmount ?? 0,
+    remainingDueAfter: saved?.remainingDueAfter ?? ledger.totalRemainingDue,
+    settlementMethod: saved?.settlementMethod || 'Cash',
+    transactionRef: saved?.transactionRef || null,
+    hostelName: settings.hostelName,
+    hostelPhone: settings.hostelPhone,
+    hostelEmail: settings.hostelEmail,
+    hostelAddress: settings.hostelAddress
+  });
+
+  const safeName = student.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="No_Dues_Settlement_${safeName}.pdf"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+  return res.status(200).end(pdfBuffer);
+}
+
 // Download Checkout & Final No-Dues Settlement PDF
 app.get('/api/students/:id/exit-settlement-pdf', async (req, res) => {
   try {
-    const id = String(req.params.id);
-    const student = await prisma.student.findUnique({
-      where: { id },
-      include: {
-        beds: { include: { room: { include: { building: true } } } },
-        fees: true
-      }
-    });
-    if (!student) {
-      return res.status(404).json({ error: 'Student not found' });
-    }
+    await streamExitSettlementPdf(String(req.params.id), res);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to generate settlement PDF: ' + err.message });
+  }
+});
 
-    const settings = readSettings();
-    const saved = parseExitSettlement((student as any).exitSettlementSummary);
-    const bed = student.beds[0] || null;
-    const exitDateObj = saved?.exitDate
-      ? new Date(saved.exitDate)
-      : ((student as any).vacatedAt ? new Date((student as any).vacatedAt) : new Date());
-    const ledger = computeStudentBillingLedger(student, Number(settings.monthlyFee) || 6000, exitDateObj);
-
-    const pdfBuffer = await generateExitSettlementPDFBuffer({
-      settlementNo: saved?.settlementNo || `EXT-${student.id.slice(0, 8).toUpperCase()}`,
-      studentName: student.name,
-      studentPhone: student.phone,
-      rollNumber: student.rollNumber,
-      course: `${student.course} (${student.year})`,
-      roomName: saved?.roomName || (bed ? `${bed.room.roomNumber} (${bed.room.building?.name || ''})` : 'Unallocated'),
-      joiningDate: student.dateOfJoining ? student.dateOfJoining.toLocaleDateString('en-IN') : 'N/A',
-      exitDate: exitDateObj.toLocaleDateString('en-IN'),
-      vacateReason: saved?.vacateReason || (student as any).vacateReason || student.noticeReason || 'Vacated Hostel',
-      pendingDueBefore: saved?.pendingDueBefore ?? ledger.totalRemainingDue,
-      damageDeduction: saved?.damageDeduction ?? 0,
-      deductionNotes: saved?.deductionNotes ?? null,
-      advanceHeldBefore: saved?.advanceHeldBefore ?? (Number((student as any).securityDeposit) || 0),
-      rentCreditBefore: saved?.rentCreditBefore ?? ledger.advanceCredit,
-      advanceAppliedToDue: saved?.advanceAppliedToDue ?? 0,
-      collectedAmount: saved?.collectedAmount ?? 0,
-      refundedAmount: saved?.refundedAmount ?? 0,
-      remainingDueAfter: saved?.remainingDueAfter ?? ledger.totalRemainingDue,
-      settlementMethod: saved?.settlementMethod || 'Cash',
-      transactionRef: saved?.transactionRef || null,
-      hostelName: settings.hostelName,
-      hostelPhone: settings.hostelPhone,
-      hostelEmail: settings.hostelEmail,
-      hostelAddress: settings.hostelAddress
-    });
-
-    const safeName = student.name.replace(/[^a-zA-Z0-9_-]/g, '_');
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="No_Dues_Settlement_${safeName}.pdf"`);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
-    res.status(200).end(pdfBuffer);
+app.post('/api/students/exit-settlement-pdf', async (req, res) => {
+  try {
+    await streamExitSettlementPdf(String(req.body?.studentId || ''), res);
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to generate settlement PDF: ' + err.message });
   }

@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import Modal from './Modal';
 import { useToast } from './ToastContext';
-import { downloadProtectedFile } from '../utils/authSession';
+import { downloadExitSettlementPdf } from '../utils/authSession';
 
 interface VacateSettlementModalProps {
   student: any;
@@ -116,8 +116,8 @@ export default function VacateSettlementModal({
   const handleDownloadPdf = async () => {
     const safeName = String(student?.name || 'Resident').replace(/[^a-zA-Z0-9_-]/g, '_');
     try {
-      await downloadProtectedFile(
-        `/api/students/${studentId}/exit-settlement-pdf`,
+      await downloadExitSettlementPdf(
+        String(studentId),
         `No_Dues_Settlement_${safeName}.pdf`
       );
       showToast('Settlement PDF downloaded!', 'success');

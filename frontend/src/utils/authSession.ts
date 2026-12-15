@@ -75,26 +75,29 @@ export function installAuthFetchInterceptor() {
   };
 }
 
-const ALLOWED_EXPORT_PATH_REGEX = /^\/api\/(?:export\/(?:students|fees|dues|expenses)|students\/[a-zA-Z0-9-]+\/exit-settlement-pdf)(?:\?format=(?:csv|json))?$/;
+export type ExportResource = 'students' | 'fees' | 'dues' | 'expenses';
+export type ExportFormat = 'csv' | 'json';
 
-/**
- * Downloads a protected same-origin /api/* endpoint via authenticated fetch (Bearer + credentials)
- * instead of window.open(), avoiding 401 errors and validating against an explicit allowlist.
- */
-export async function downloadProtectedFile(path: string, fallbackFilename: string): Promise<void> {
-  const cleanPath = String(path || '').trim();
-  if (!ALLOWED_EXPORT_PATH_REGEX.test(cleanPath)) {
-    throw new Error('Blocked unauthorized download path');
-  }
-  const parsed = new URL(cleanPath, window.location.origin);
-  if (parsed.origin !== window.location.origin) {
-    throw new Error('Cross-origin download is not permitted');
-  }
+const EXPORT_FETCHERS: Record<ExportResource, Record<ExportFormat, () => Promise<Response>>> = {
+  students: {
+    csv: () => fetch('/api/export/students?format=csv', { method: 'GET', credentials: 'same-origin' }),
+    json: () => fetch('/api/export/students', { method: 'GET', credentials: 'same-origin' }),
+  },
+  fees: {
+    csv: () => fetch('/api/export/fees?format=csv', { method: 'GET', credentials: 'same-origin' }),
+    json: () => fetch('/api/export/fees', { method: 'GET', credentials: 'same-origin' }),
+  },
+  dues: {
+    csv: () => fetch('/api/export/dues?format=csv', { method: 'GET', credentials: 'same-origin' }),
+    json: () => fetch('/api/export/dues', { method: 'GET', credentials: 'same-origin' }),
+  },
+  expenses: {
+    csv: () => fetch('/api/export/expenses?format=csv', { method: 'GET', credentials: 'same-origin' }),
+    json: () => fetch('/api/export/expenses', { method: 'GET', credentials: 'same-origin' }),
+  },
+};
 
-  const res = await fetch(`${parsed.pathname}${parsed.search}`, {
-    method: 'GET',
-    credentials: 'same-origin'
-  });
+async function saveBlobFromResponse(res: Response, fallbackFilename: string): Promise<void> {
   if (!res.ok) {
     let msg = `Download failed (HTTP ${res.status})`;
     try {
@@ -119,4 +122,38 @@ export async function downloadProtectedFile(path: string, fallbackFilename: stri
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+}
+
+/**
+ * Downloads an authenticated CSV or JSON export report from a fixed compile-time endpoint.
+ */
+export async function downloadExportReport(
+  resource: ExportResource,
+  format: ExportFormat,
+  fallbackFilename: string
+): Promise<void> {
+  const fetcher = EXPORT_FETCHERS[resource]?.[format];
+  if (!fetcher) {
+    throw new Error('Unsupported export resource or format');
+  }
+  const res = await fetcher();
+  await saveBlobFromResponse(res, fallbackFilename);
+}
+
+/**
+ * Downloads a student's No-Dues / Exit Settlement PDF via a static endpoint
+ * with studentId passed in the JSON request body.
+ */
+export async function downloadExitSettlementPdf(studentId: string, fallbackFilename: string): Promise<void> {
+  const cleanId = String(studentId || '').trim();
+  if (!cleanId) {
+    throw new Error('Student ID is required to download settlement PDF');
+  }
+  const res = await fetch('/api/students/exit-settlement-pdf', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ studentId: cleanId }),
+  });
+  await saveBlobFromResponse(res, fallbackFilename);
 }

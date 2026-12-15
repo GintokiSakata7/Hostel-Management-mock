@@ -10,7 +10,7 @@ import Modal from '../components/Modal';
 import ChangePasswordForm from '../components/ChangePasswordForm';
 import { useToast } from '../components/ToastContext';
 import { useSettings } from '../components/SettingsContext';
-import { clearAuthSession, downloadProtectedFile } from '../utils/authSession';
+import { clearAuthSession, downloadExportReport, type ExportResource } from '../utils/authSession';
 
 const API = '';
 
@@ -533,12 +533,14 @@ function DataTab() {
           Download a complete backup of your hostel records as Excel-compatible CSV spreadsheets or JSON files.
         </p>
         <div className="responsive-grid-2" style={{ gap: '1rem' }}>
-          {[
-            { label: 'Export Students', desc: 'All student profiles, room allocations, and contact details', icon: User, csvUrl: `${API}/api/export/students?format=csv`, csvFile: 'vmr-students.csv', jsonUrl: `${API}/api/export/students`, jsonFile: 'vmr-students.json' },
-            { label: 'Export Fee Records', desc: 'All payment transactions, receipt numbers, and payment modes', icon: FileText, csvUrl: `${API}/api/export/fees?format=csv`, csvFile: 'vmr-fees.csv', jsonUrl: `${API}/api/export/fees`, jsonFile: 'vmr-fees.json' },
-            { label: 'Export Pending Dues', desc: 'Active residents with unpaid months and outstanding balances', icon: AlertCircle, csvUrl: `${API}/api/export/dues?format=csv`, csvFile: 'vmr-pending-dues.csv', jsonUrl: `${API}/api/export/dues`, jsonFile: 'vmr-pending-dues.json' },
-            { label: 'Export Expenses', desc: 'All recorded hostel expenses by category, vendor, and building', icon: Wallet, csvUrl: `${API}/api/export/expenses?format=csv`, csvFile: 'vmr-expenses.csv', jsonUrl: `${API}/api/export/expenses`, jsonFile: 'vmr-expenses.json' },
-          ].map(({ label, desc, icon: Icon, csvUrl, csvFile, jsonUrl, jsonFile }) => (
+          {(
+            [
+              { label: 'Export Students', desc: 'All student profiles, room allocations, and contact details', icon: User, resource: 'students' as ExportResource, csvFile: 'vmr-students.csv', jsonFile: 'vmr-students.json' },
+              { label: 'Export Fee Records', desc: 'All payment transactions, receipt numbers, and payment modes', icon: FileText, resource: 'fees' as ExportResource, csvFile: 'vmr-fees.csv', jsonFile: 'vmr-fees.json' },
+              { label: 'Export Pending Dues', desc: 'Active residents with unpaid months and outstanding balances', icon: AlertCircle, resource: 'dues' as ExportResource, csvFile: 'vmr-pending-dues.csv', jsonFile: 'vmr-pending-dues.json' },
+              { label: 'Export Expenses', desc: 'All recorded hostel expenses by category, vendor, and building', icon: Wallet, resource: 'expenses' as ExportResource, csvFile: 'vmr-expenses.csv', jsonFile: 'vmr-expenses.json' },
+            ]
+          ).map(({ label, desc, icon: Icon, resource, csvFile, jsonFile }) => (
             <div key={label} style={{ border: '1px solid var(--border-dim)', borderRadius: 14, padding: '1.25rem', background: 'var(--surface-3)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700 }}>
                 <Icon size={18} color="var(--primary)" />
@@ -552,7 +554,7 @@ function DataTab() {
                   style={{ flex: 1, justifyContent: 'center', padding: '0.55rem 0.75rem', fontSize: '0.78rem' }}
                   onClick={async () => {
                     try {
-                      await downloadProtectedFile(csvUrl, csvFile);
+                      await downloadExportReport(resource, 'csv', csvFile);
                       showToast(`Downloaded ${csvFile}`, 'success');
                     } catch (err: any) {
                       showToast(err.message || 'Export failed', 'error');
@@ -567,7 +569,7 @@ function DataTab() {
                   style={{ justifyContent: 'center', padding: '0.55rem 0.75rem', fontSize: '0.78rem' }}
                   onClick={async () => {
                     try {
-                      await downloadProtectedFile(jsonUrl, jsonFile);
+                      await downloadExportReport(resource, 'json', jsonFile);
                       showToast(`Downloaded ${jsonFile}`, 'success');
                     } catch (err: any) {
                       showToast(err.message || 'Export failed', 'error');

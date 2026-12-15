@@ -3,7 +3,7 @@ import { Printer, Search, Calendar, Users, Building, CreditCard, AlertCircle, Fi
 import { useSettings } from '../components/SettingsContext';
 import { useBuilding } from '../components/BuildingContext';
 import { useToast } from '../components/ToastContext';
-import { downloadProtectedFile } from '../utils/authSession';
+import { downloadExportReport, type ExportResource } from '../utils/authSession';
 
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => {
@@ -451,9 +451,9 @@ export default function Reports() {
   const [activeTab, setActiveTab] = useState('students');
   const isMobile = useIsMobile();
 
-  const triggerExport = async (url: string, filename: string) => {
+  const triggerExport = async (resource: ExportResource, filename: string) => {
     try {
-      await downloadProtectedFile(url, filename);
+      await downloadExportReport(resource, 'csv', filename);
       showToast(`Downloaded ${filename}`, 'success');
     } catch (err: any) {
       showToast(err.message || 'Export failed', 'error');
@@ -468,18 +468,20 @@ export default function Reports() {
           <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.875rem' }}>Filter, search, print reports, or download CSV / JSON backups</p>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {[
-            { label: 'Students CSV', url: '/api/export/students?format=csv', file: 'vmr-students.csv' },
-            { label: 'Fees CSV', url: '/api/export/fees?format=csv', file: 'vmr-fees.csv' },
-            { label: 'Pending Dues CSV', url: '/api/export/dues?format=csv', file: 'vmr-pending-dues.csv' },
-            { label: 'Expenses CSV', url: '/api/export/expenses?format=csv', file: 'vmr-expenses.csv' },
-          ].map(item => (
+          {(
+            [
+              { label: 'Students CSV', resource: 'students' as ExportResource, file: 'vmr-students.csv' },
+              { label: 'Fees CSV', resource: 'fees' as ExportResource, file: 'vmr-fees.csv' },
+              { label: 'Pending Dues CSV', resource: 'dues' as ExportResource, file: 'vmr-pending-dues.csv' },
+              { label: 'Expenses CSV', resource: 'expenses' as ExportResource, file: 'vmr-expenses.csv' },
+            ]
+          ).map(item => (
             <button
               key={item.file}
               type="button"
               className="ghost-btn"
               style={{ fontSize: '0.78rem', padding: '6px 12px', border: '1px solid var(--border-dim)', display: 'flex', alignItems: 'center', gap: '6px' }}
-              onClick={() => triggerExport(item.url, item.file)}
+              onClick={() => triggerExport(item.resource, item.file)}
             >
               <Download size={14} /> {item.label}
             </button>
