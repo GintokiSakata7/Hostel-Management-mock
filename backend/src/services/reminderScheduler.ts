@@ -1,3 +1,4 @@
+import cron, { ScheduledTask } from 'node-cron';
 import { PrismaClient } from '@prisma/client';
 import { calculateStudentDueStatus, formatMonthLabel, toMonthString } from './billingHelper';
 import { sendFeeReminderEmail, sendEmail } from './emailService';
@@ -11,6 +12,8 @@ import {
 const prisma = new PrismaClient();
 
 let currentScheduledTime = '19:00';
+let activeCronTask: ScheduledTask | null = null;
+let activeCronExpr: string | null = null;
 
 /**
  * Generates the personalized Telugu reminder text, spoken Telugu script, WhatsApp deep links,
@@ -163,9 +166,7 @@ export async function executeFeeReminderDispatch(): Promise<{
     };
   }
 
-  let summaryText = `<b>📢 MANUAL PARENT FEE REMINDER BATCH (${currentMonthName})</b>\n`;
-  summaryText += `Found <b>${pendingStatuses.length}</b> student(s) with pending dues totaling <b>₹${totalArrears.toLocaleString('en-IN')}</b>.\n\n`;
-  let htmlTableRows = '';
+  const ownerSummaryRows: OwnerDueRow[] = [];
   let sentCount = 0;
 
   const studentById = new Map(activeStudents.map(s => [s.id, s]));
@@ -245,52 +246,36 @@ export async function executeFeeReminderDispatch(): Promise<{
       whatsappParentUrl: buildWhatsAppLink(fullStudent?.parentPhone, teluguText)
     });
 
-    const monthStrSummary = monthsList.join(', ');
-    summaryText += `${i + 1}. 👤 <b>${s.studentName}</b> (Parent: ${fullStudent?.parentPhone || 'N/A'})\n` +
-                   `   Room: ${s.roomName} | Overdue: ${s.pendingMonthsCount} Month(s)\n` +
-                   `   Total Dues: <b>₹${s.totalPendingAmount.toLocaleString('en-IN')}</b> | Email: ${emailStatus}\n\n`;
-
-    htmlTableRows += `
-      <tr>
-        <td style="padding: 10px; border-bottom: 1px solid #eee;"><strong>${s.studentName}</strong><br><small style="color: #666;">Parent: ${fullStudent?.parentPhone || 'N/A'}</small></td>
-        <td style="padding: 10px; border-bottom: 1px solid #eee;">${s.roomName}</td>
-        <td style="padding: 10px; border-bottom: 1px solid #eee;">${s.pendingMonthsCount} Month(s)<br><small style="color: #666;">${monthStrSummary}</small></td>
-        <td style="padding: 10px; border-bottom: 1px solid #eee; font-weight: bold; color: #d32f2f;">₹${s.totalPendingAmount.toLocaleString('en-IN')}</td>
-        <td style="padding: 10px; border-bottom: 1px solid #eee;">${emailStatus}</td>
-      </tr>
-    `;
+    ownerSummaryRows.push({
+      studentName: s.studentName,
+      studentPhone: s.phone || 'N/A',
+      parentPhone: fullStudent?.parentPhone || 'N/A',
+      roomName: s.roomName,
+      pendingMonthsCount: s.pendingMonthsCount,
+      monthsList,
+      totalPendingAmount: s.totalPendingAmount,
+      emailStatus
+    });
   }
 
-  const adminEmail = process.env.EMAIL_ADDRESS || 'rishichepuri764@gmail.com';
-  const htmlSummary = `
-    <div style="font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; color: #333;">
-      <h2 style="color: #2c3e50;">📢 Manual Parent Fee Reminder Batch (${currentMonthName})</h2>
-      <p style="font-size: 16px;">Dispatched Telugu text &amp; voice note reminders for <strong>${sentCount}/${pendingStatuses.length}</strong> overdue resident(s), totaling <strong style="color: #d32f2f;">₹${totalArrears.toLocaleString('en-IN')}</strong>.</p>
-      <div style="overflow-x: auto;">
-        <table style="width: 100%; border-collapse: collapse; margin-top: 20px; text-align: left; min-width: 500px;">
-          <thead>
-            <tr style="background-color: #f8f9fa;">
-              <th style="padding: 12px 10px; border-bottom: 2px solid #dee2e6;">Student</th>
-              <th style="padding: 12px 10px; border-bottom: 2px solid #dee2e6;">Room</th>
-              <th style="padding: 12px 10px; border-bottom: 2px solid #dee2e6;">Overdue</th>
-              <th style="padding: 12px 10px; border-bottom: 2px solid #dee2e6;">Total Dues</th>
-              <th style="padding: 12px 10px; border-bottom: 2px solid #dee2e6;">Email Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${htmlTableRows}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  `;
+  const adminEmail = (settings.hostelEmail || process.env.EMAIL_ADDRESS || '').trim();
+  const { textSummary, htmlSummary } = buildOwnerDueListEmail({
+    title: `Manual Parent Fee Reminder Batch (${currentMonthName})`,
+    introHtml: `Dispatched Telugu text &amp; voice note reminders for <strong>${sentCount}/${pendingStatuses.length}</strong> overdue resident(s), totaling <strong style="color: #d32f2f;">₹${totalArrears.toLocaleString('en-IN')}</strong>.`,
+    summaryHeader: `MANUAL PARENT FEE REMINDER BATCH (${currentMonthName}): ${pendingStatuses.length} student(s), ₹${totalArrears.toLocaleString('en-IN')}`,
+    rows: ownerSummaryRows
+  });
 
-  await sendEmail(
-    adminEmail,
-    `Parent Fee Reminders Summary - ${currentMonthName}`,
-    summaryText.replace(/<b>|<\/b>/g, ''),
-    htmlSummary
-  );
+  if (adminEmail) {
+    await sendEmail(
+      adminEmail,
+      `Parent Fee Reminders Summary - ${currentMonthName}`,
+      textSummary,
+      htmlSummary
+    );
+  } else {
+    console.warn('[Manual Fee Reminder]: No owner email configured (set Hostel Email in Settings or EMAIL_ADDRESS env var).');
+  }
 
   return {
     month: currentMonthStr,
@@ -402,17 +387,228 @@ export async function executeSingleStudentReminder(
   };
 }
 
+interface OwnerDueRow {
+  studentName: string;
+  studentPhone?: string;
+  parentPhone?: string;
+  roomName: string;
+  pendingMonthsCount: number;
+  monthsList: string[];
+  totalPendingAmount: number;
+  emailStatus: string;
+}
+
+function escapeHtml(val: string): string {
+  return String(val || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildOwnerDueListEmail(params: {
+  title: string;
+  introHtml: string;
+  summaryHeader: string;
+  rows: OwnerDueRow[];
+}) {
+  const { title, introHtml, summaryHeader, rows } = params;
+  const htmlTableRows = rows
+    .map((r) => {
+      const monthStr = r.monthsList.join(', ');
+      return `
+        <tr>
+          <td style="padding: 10px; border-bottom: 1px solid #eee;">
+            <strong>${escapeHtml(r.studentName)}</strong><br>
+            <small style="color: #666;">Student: ${escapeHtml(r.studentPhone || 'N/A')} · Parent: ${escapeHtml(r.parentPhone || 'N/A')}</small>
+          </td>
+          <td style="padding: 10px; border-bottom: 1px solid #eee;">${escapeHtml(r.roomName)}</td>
+          <td style="padding: 10px; border-bottom: 1px solid #eee;">${r.pendingMonthsCount} Month(s)<br><small style="color: #666;">${escapeHtml(monthStr)}</small></td>
+          <td style="padding: 10px; border-bottom: 1px solid #eee; font-weight: bold; color: #d32f2f;">₹${r.totalPendingAmount.toLocaleString('en-IN')}</td>
+          <td style="padding: 10px; border-bottom: 1px solid #eee;">${escapeHtml(r.emailStatus)}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const textSummary = [
+    summaryHeader,
+    '',
+    ...rows.map((r, i) =>
+      `${i + 1}. ${r.studentName} (Room: ${r.roomName}) | Parent: ${r.parentPhone || 'N/A'} | Overdue: ${r.pendingMonthsCount} Month(s) | ₹${r.totalPendingAmount.toLocaleString('en-IN')} | Email: ${r.emailStatus}`
+    )
+  ].join('\n');
+
+  const htmlSummary = `
+    <div style="font-family: Arial, sans-serif; max-width: 820px; margin: 0 auto; color: #333;">
+      <h2 style="color: #2c3e50;">📢 ${escapeHtml(title)}</h2>
+      <p style="font-size: 15px; line-height: 1.5;">${introHtml}</p>
+      <div style="overflow-x: auto;">
+        <table style="width: 100%; border-collapse: collapse; margin-top: 16px; text-align: left; min-width: 520px;">
+          <thead>
+            <tr style="background-color: #f8f9fa;">
+              <th style="padding: 12px 10px; border-bottom: 2px solid #dee2e6;">Student / Contact</th>
+              <th style="padding: 12px 10px; border-bottom: 2px solid #dee2e6;">Room</th>
+              <th style="padding: 12px 10px; border-bottom: 2px solid #dee2e6;">Overdue</th>
+              <th style="padding: 12px 10px; border-bottom: 2px solid #dee2e6;">Total Dues</th>
+              <th style="padding: 12px 10px; border-bottom: 2px solid #dee2e6;">Email Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${htmlTableRows}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  return { textSummary, htmlSummary };
+}
+
 /**
- * Manual-only status metadata (automatic node-cron disabled by design).
+ * Scheduled cron dispatch:
+ * - Automatically emails ONLY overdue students (to student.email, English reminder).
+ * - Emails the full due list summary to the hostel owner (Hostel Email or EMAIL_ADDRESS).
+ * - Parent messages (Telugu text + MP3 voice note + WhatsApp) remain manual-only.
+ */
+export async function executeScheduledStudentCronDispatch(): Promise<{
+  totalPendingCount: number;
+  studentEmailsSent: number;
+  ownerEmailSent: boolean;
+}> {
+  const currentMonthStr = toMonthString(new Date());
+  const currentMonthName = formatMonthLabel(currentMonthStr);
+  const settings = readSettings();
+  const hostelName = settings.hostelName || 'VMR Hostel';
+  const standardFee = settings.monthlyFee || 5500;
+
+  console.log(`[Cron Fee Reminder]: Scanning active students for pending dues (${currentMonthName})...`);
+
+  const activeStudents = await prisma.student.findMany({
+    where: { status: 'Active' },
+    include: {
+      beds: { include: { room: { include: { building: true } } } },
+      fees: true
+    }
+  });
+
+  const studentStatuses = activeStudents.map(s => calculateStudentDueStatus(s, standardFee));
+  const pendingStatuses = studentStatuses.filter(s => s.pendingMonthsCount > 0);
+  const totalArrears = pendingStatuses.reduce((sum, s) => sum + s.totalPendingAmount, 0);
+
+  if (pendingStatuses.length === 0) {
+    console.log(`[Cron Fee Reminder]: All students up to date as of ${currentMonthName}.`);
+    return { totalPendingCount: 0, studentEmailsSent: 0, ownerEmailSent: false };
+  }
+
+  const studentById = new Map(activeStudents.map(s => [s.id, s]));
+  const ownerRows: OwnerDueRow[] = [];
+  let studentEmailsSent = 0;
+
+  for (const s of pendingStatuses) {
+    const fullStudent = studentById.get(s.studentId);
+    const monthsList = s.pendingMonths.map(p => `${p.monthLabel} (₹${p.amount.toLocaleString('en-IN')})`);
+    const studentEmail = s.email?.trim() || null;
+
+    let emailStatus = 'NO STUDENT EMAIL';
+    if (studentEmail) {
+      const emailRes = await sendFeeReminderEmail(
+        studentEmail,
+        s.studentName,
+        s.totalPendingAmount,
+        s.nextDueDate || s.dueDayLabel,
+        s.pendingMonthsCount,
+        monthsList,
+        hostelName,
+        { upiId: settings.upiId }
+      );
+      emailStatus = emailRes.success ? 'SENT (STUDENT)' : 'FAILED';
+      if (emailRes.success) studentEmailsSent++;
+    }
+
+    ownerRows.push({
+      studentName: s.studentName,
+      studentPhone: s.phone || 'N/A',
+      parentPhone: fullStudent?.parentPhone || 'N/A',
+      roomName: s.roomName,
+      pendingMonthsCount: s.pendingMonthsCount,
+      monthsList,
+      totalPendingAmount: s.totalPendingAmount,
+      emailStatus
+    });
+  }
+
+  const ownerEmail = (settings.hostelEmail || process.env.EMAIL_ADDRESS || '').trim();
+  let ownerEmailSent = false;
+
+  if (ownerEmail) {
+    const { textSummary, htmlSummary } = buildOwnerDueListEmail({
+      title: `Daily Fee Due List (${currentMonthName})`,
+      introHtml: `<strong>${pendingStatuses.length}</strong> resident(s) currently have pending dues totaling <strong style="color: #d32f2f;">₹${totalArrears.toLocaleString('en-IN')}</strong>. Student reminders sent: <strong>${studentEmailsSent}/${pendingStatuses.length}</strong>. <em>(Parent Telugu + voice reminders remain manual.)</em>`,
+      summaryHeader: `DAILY FEE DUE LIST (${currentMonthName}): ${pendingStatuses.length} student(s) owing ₹${totalArrears.toLocaleString('en-IN')} | Student emails sent: ${studentEmailsSent}`,
+      rows: ownerRows
+    });
+
+    const ownerRes = await sendEmail(
+      ownerEmail,
+      `${hostelName} Daily Due List (${pendingStatuses.length} Students · ₹${totalArrears.toLocaleString('en-IN')})`,
+      textSummary,
+      htmlSummary
+    );
+    ownerEmailSent = ownerRes.success;
+    if (!ownerRes.success) {
+      console.warn('[Cron Fee Reminder]: Failed to send owner due list:', ownerRes.error);
+    }
+  } else {
+    console.warn('[Cron Fee Reminder]: No owner email configured (set Hostel Email in Settings or EMAIL_ADDRESS env var).');
+  }
+
+  console.log(`[Cron Fee Reminder]: Finished. Students notified: ${studentEmailsSent}/${pendingStatuses.length}. Owner due list sent: ${ownerEmailSent}`);
+  return { totalPendingCount: pendingStatuses.length, studentEmailsSent, ownerEmailSent };
+}
+
+function timeToCronExpr(timeStr: string): string {
+  const match = timeStr.match(/^([0-1]?[0-9]|2[0-3]):([0-5][0-9])$/);
+  if (!match) return '0 19 * * *';
+  return `${Number(match[2])} ${Number(match[1])} * * *`;
+}
+
+function scheduleCronJob(cronExpr: string) {
+  const timezone = process.env.REMINDER_TIMEZONE || 'Asia/Kolkata';
+  if (activeCronTask) {
+    activeCronTask.stop();
+    activeCronTask = null;
+  }
+  if (!cron.validate(cronExpr)) {
+    console.warn(`[Fee Reminder Cron]: Invalid cron expression "${cronExpr}", falling back to "0 19 * * *".`);
+    cronExpr = '0 19 * * *';
+  }
+  activeCronExpr = cronExpr;
+  activeCronTask = cron.schedule(
+    cronExpr,
+    () => {
+      executeScheduledStudentCronDispatch().catch((err) => {
+        console.error('[Cron Fee Reminder Error]:', err);
+      });
+    },
+    { timezone }
+  );
+  console.log(`[Fee Reminder Cron]: Scheduled student + owner due-list cron (${cronExpr} ${timezone}). Parent Telugu/voice reminders remain manual.`);
+}
+
+/**
+ * Reminder scheduler status metadata:
+ * Cron runs automatically for overdue student emails + owner due list;
+ * Parent reminders (Telugu text + MP3 voice note + WhatsApp) are manual-only.
  */
 export function getReminderScheduleSettings() {
   const settings = readSettings();
   return {
-    mode: 'manual',
+    mode: 'student-cron-parent-manual',
     reminderTime: settings.reminderTime || currentScheduledTime,
-    cronExpr: null,
-    timezone: 'Asia/Kolkata',
-    active: false
+    cronExpr: activeCronExpr,
+    timezone: process.env.REMINDER_TIMEZONE || 'Asia/Kolkata',
+    active: Boolean(activeCronTask)
   };
 }
 
@@ -423,9 +619,20 @@ export async function updateReminderScheduleTime(timeStr: string) {
   }
   currentScheduledTime = timeStr;
   await saveSettings(prisma, { reminderTime: timeStr });
+  scheduleCronJob(timeToCronExpr(timeStr));
   return getReminderScheduleSettings();
 }
 
 export async function initReminderScheduler() {
-  console.log('[Fee Reminder Service]: Manual parent reminders active (Telugu text + MP3 voice note). Background cron disabled.');
+  const settings = readSettings();
+  const configuredTime = settings.reminderTime || '19:00';
+  currentScheduledTime = configuredTime;
+  const envCron = process.env.REMINDER_CRON_SCHEDULE?.trim();
+  const cronExpr =
+    configuredTime !== '19:00'
+      ? timeToCronExpr(configuredTime)
+      : envCron && cron.validate(envCron)
+        ? envCron
+        : timeToCronExpr(configuredTime);
+  scheduleCronJob(cronExpr);
 }

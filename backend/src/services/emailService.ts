@@ -214,7 +214,10 @@ export async function sendFeeReminderEmail(
     ? `${extra.parentName.trim()} (Parent of ${studentName})`
     : studentName;
 
-  const subject = `Fee Payment Reminder (తెలుగు + Voice): ${amountFormatted} Outstanding - ${studentName}`;
+  const hasTeluguOrVoice = Boolean(extra?.teluguText || extra?.voiceAttachment);
+  const subject = hasTeluguOrVoice
+    ? `Fee Payment Reminder (తెలుగు + Voice): ${amountFormatted} Outstanding - ${studentName}`
+    : `Fee Payment Reminder: ${amountFormatted} Outstanding - ${studentName}`;
   const textParts = [
     `Dear ${greetingName},`,
     '',

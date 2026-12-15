@@ -222,9 +222,19 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
         </div>
       </SectionCard>
 
-      <SectionCard title="Parent Fee Reminders (Manual Mode)" icon={Clock}>
+      <SectionCard title="Automated Student Cron & Manual Parent Reminders" icon={Clock}>
+        <div className="settings-grid" style={{ alignItems: 'end', marginBottom: '0.85rem' }}>
+          <SettingField label="Daily Student & Owner Due-List Cron Time (IST)" icon={Clock}>
+            <input
+              className="custom-input"
+              type="time"
+              value={form.reminderTime || '19:00'}
+              onChange={e => f('reminderTime', e.target.value)}
+            />
+          </SettingField>
+        </div>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', margin: 0, lineHeight: 1.6 }}>
-          Automatic background cron reminders are disabled. Use the <strong>Remind</strong> button in <strong>Students</strong> or <strong>Fees Management</strong> to manually send reminders in <strong>Telugu text</strong> with an attached <strong>Telugu voice note (.mp3)</strong> via Email (with optional manual WhatsApp sharing).
+          Daily cron automatically emails overdue <strong>students</strong> (to their student email) and sends the full <strong>Due List</strong> to the owner&apos;s configured <strong>Hostel Email</strong>. <strong>Parent reminders</strong> (Telugu text + MP3 voice note + WhatsApp) stay <strong>manual-only</strong> via the <strong>Remind</strong> button in <strong>Students</strong> or <strong>Fees Management</strong>.
         </p>
       </SectionCard>
 

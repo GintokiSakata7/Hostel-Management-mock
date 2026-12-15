@@ -467,6 +467,9 @@ app.put('/api/settings', async (req, res) => {
     const body = { ...req.body };
     delete body.adminPassword;
     const updated = await saveSettings(prisma, body);
+    if (typeof body.reminderTime === 'string' && /^([0-1]?[0-9]|2[0-3]):([0-5][0-9])$/.test(body.reminderTime)) {
+      await updateReminderScheduleTime(body.reminderTime);
+    }
     const safe = { ...updated };
     delete safe.adminPassword;
     const effectiveSenderEmail = (updated.hostelEmail || process.env.EMAIL_ADDRESS || '').trim() || null;
