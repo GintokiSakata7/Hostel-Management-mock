@@ -199,7 +199,9 @@ export function getMonthlyFeeForMonth(monthStr: string, settings?: any): number 
   const previousFee = currentSettings.previousMonthlyFee !== undefined && currentSettings.previousMonthlyFee !== null
     ? Number(currentSettings.previousMonthlyFee)
     : 6000;
-  const effectiveMonth = currentSettings.feeEffectiveMonth || '2026-11';
+  const effectiveMonth = currentSettings.feeEffectiveMonth !== undefined && currentSettings.feeEffectiveMonth !== null
+    ? String(currentSettings.feeEffectiveMonth)
+    : (currentSettings.feeSchedule ? '' : '2026-11');
 
   // Effective Month policy: Prior to effective month uses previousMonthlyFee, from effective month onwards uses monthlyFee
   if (effectiveMonth) {
