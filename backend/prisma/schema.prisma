@@ -80,12 +80,15 @@ model Building {
 }
 
 model Room {
-  id          String   @id @default(uuid())
-  roomNumber  String
-  floor       String
-  buildingId  String
-  building    Building @relation(fields: [buildingId], references: [id])
-  beds        Bed[]
+  id                  String   @id @default(uuid())
+  roomNumber          String
+  floor               String
+  buildingId          String
+  building            Building @relation(fields: [buildingId], references: [id])
+  isGroupSplit        Boolean  @default(false)
+  extraFeePerResident Float    @default(0)
+  splitEffectiveMonth String?  // "YYYY-MM": Month from which group split surcharge applies
+  beds                Bed[]
 
   @@unique([buildingId, roomNumber])
 }
@@ -97,7 +100,7 @@ model Bed {
   room        Room     @relation(fields: [roomId], references: [id])
   studentId   String?
   student     Student? @relation(fields: [studentId], references: [id])
-  status      String   @default("available") // available, occupied
+  status      String   @default("available") // available, occupied, reserved
 
   @@index([studentId])
   @@index([roomId])

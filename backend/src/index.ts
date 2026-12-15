@@ -1751,7 +1751,7 @@ app.put('/api/rooms/:id', async (req, res) => {
       await prisma.bed.createMany({ data: newBedsData });
     } else if (newCap < currentCap) {
       // Remove excess available beds
-      const availableBeds = room.beds.filter(b => b.status === 'available');
+      const availableBeds = room.beds.filter(b => b.status === 'available' || b.status === 'reserved');
       const neededRemovals = currentCap - newCap;
 
       if (availableBeds.length < neededRemovals) {
@@ -1835,6 +1835,8 @@ app.get('/api/rooms/:buildingId', async (req, res) => {
   const formatted = rooms.map(r => {
     const sortedBeds = [...r.beds].sort((a, b) => a.bedNumber - b.bedNumber);
     const occupied = r.beds.filter(b => b.status === 'occupied').length;
+    const reservedCount = r.beds.filter(b => b.status === 'reserved').length;
+    const availableCount = r.beds.filter(b => b.status === 'available').length;
     return {
       id: r.roomNumber,
       dbId: r.id,
@@ -1843,7 +1845,12 @@ app.get('/api/rooms/:buildingId', async (req, res) => {
       floor: r.floor,
       capacity: r.beds.length,
       occupied,
-      status: occupied === r.beds.length ? 'full' : occupied === 0 ? 'available' : 'partial',
+      reservedCount,
+      availableCount,
+      isGroupSplit: Boolean((r as any).isGroupSplit),
+      extraFeePerResident: Number((r as any).extraFeePerResident) || 0,
+      splitEffectiveMonth: (r as any).splitEffectiveMonth || null,
+      status: availableCount === 0 && occupied > 0 ? 'full' : occupied === 0 && reservedCount === 0 ? 'available' : 'partial',
       beds: sortedBeds.map((b, idx) => {
         if (!b.student) {
           return {
@@ -1856,9 +1863,11 @@ app.get('/api/rooms/:buildingId', async (req, res) => {
             studentObj: null
           };
         }
+        // Attach parent room relation onto student so computeStudentBillingLedger sees room group-split rules
+        const studentWithRoom = { ...b.student, beds: [{ ...b, room: r }] };
         // Use unified billing helper for accurate fee status
-        const monthStatus = getStudentMonthFeeStatus(b.student, m, now, monthlyFee);
-        const dueStatus = calculateStudentDueStatus(b.student, monthlyFee, now);
+        const monthStatus = getStudentMonthFeeStatus(studentWithRoom, m, now, monthlyFee);
+        const dueStatus = calculateStudentDueStatus(studentWithRoom, monthlyFee, now);
         const feeRecord = (b.student?.fees || [])
           .filter(f => f.month === m && f.status === 'Completed')
           .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0] || null;
@@ -1905,8 +1914,124 @@ app.get('/api/rooms/:buildingId', async (req, res) => {
   res.json(formatted);
 });
 
+// Configure or remove Group Split arrangement for a room (reserve unused beds & split extra monthly cost)
+app.put('/api/rooms/:id/group-split', async (req, res) => {
+  try {
+    const id = String(req.params.id);
+    const { enabled, extraFeePerResident = 0, splitEffectiveMonth } = req.body || {};
+
+    const room = await prisma.room.findUnique({
+      where: { id },
+      include: { beds: { include: { student: { include: { fees: true } } } } }
+    });
+    if (!room) {
+      return res.status(404).json({ success: false, error: 'Room not found' });
+    }
+
+    const occupiedBeds = room.beds.filter(b => b.status === 'occupied' || Boolean(b.studentId));
+    const emptyBeds = room.beds.filter(b => b.status !== 'occupied' && !b.studentId);
+
+    if (enabled) {
+      if (occupiedBeds.length === 0) {
+        return res.status(400).json({ success: false, error: 'Allocate the residents to this room first before enabling Group Split.' });
+      }
+      if (emptyBeds.length === 0) {
+        return res.status(400).json({ success: false, error: 'All beds in this room are already occupied — there are no extra beds to reserve.' });
+      }
+      const cleanExtra = Math.max(0, Math.round(Number(extraFeePerResident) || 0));
+      const effectiveMonth =
+        typeof splitEffectiveMonth === 'string' && /^\d{4}-\d{2}$/.test(splitEffectiveMonth)
+          ? splitEffectiveMonth
+          : currentMonth();
+
+      await prisma.$transaction(async (tx) => {
+        await tx.room.update({
+          where: { id },
+          data: {
+            isGroupSplit: true,
+            extraFeePerResident: cleanExtra,
+            splitEffectiveMonth: effectiveMonth
+          } as any
+        });
+        await tx.bed.updateMany({
+          where: { id: { in: emptyBeds.map(b => b.id) } },
+          data: { status: 'reserved' }
+        });
+      });
+
+      const refreshedRoom = await prisma.room.findUnique({
+        where: { id },
+        include: { beds: { include: { student: { include: { fees: true } } } } }
+      });
+      if (refreshedRoom) {
+        for (const b of refreshedRoom.beds) {
+          if (b.student) {
+            const stuWithRoom = { ...b.student, beds: [{ ...b, room: refreshedRoom }] };
+            const ledger = computeStudentBillingLedger(stuWithRoom, undefined, new Date());
+            await prisma.student.update({
+              where: { id: b.student.id },
+              data: { feeStatus: ledger.totalRemainingDue === 0 ? 'Paid' : 'Pending' }
+            });
+          }
+        }
+      }
+      invalidateFinanceCache();
+      return res.json({
+        success: true,
+        message: `Group Split enabled for Room ${room.roomNumber}: ${emptyBeds.length} bed(s) reserved, +₹${cleanExtra.toLocaleString('en-IN')}/mo per resident from ${formatMonthLabel(effectiveMonth)}.`
+      });
+    } else {
+      await prisma.$transaction(async (tx) => {
+        await tx.room.update({
+          where: { id },
+          data: {
+            isGroupSplit: false,
+            extraFeePerResident: 0,
+            splitEffectiveMonth: null
+          } as any
+        });
+        await tx.bed.updateMany({
+          where: { roomId: id, status: 'reserved', studentId: null },
+          data: { status: 'available' }
+        });
+      });
+
+      const refreshedRoom = await prisma.room.findUnique({
+        where: { id },
+        include: { beds: { include: { student: { include: { fees: true } } } } }
+      });
+      if (refreshedRoom) {
+        for (const b of refreshedRoom.beds) {
+          if (b.student) {
+            const stuWithRoom = { ...b.student, beds: [{ ...b, room: refreshedRoom }] };
+            const ledger = computeStudentBillingLedger(stuWithRoom, undefined, new Date());
+            await prisma.student.update({
+              where: { id: b.student.id },
+              data: { feeStatus: ledger.totalRemainingDue === 0 ? 'Paid' : 'Pending' }
+            });
+          }
+        }
+      }
+      invalidateFinanceCache();
+      return res.json({
+        success: true,
+        message: `Group Split removed for Room ${room.roomNumber}. Reserved bed(s) are now available.`
+      });
+    }
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 app.post('/api/beds/allocate', async (req, res) => {
   const { bedId, studentName, studentId } = req.body;
+  const targetBed = await prisma.bed.findUnique({ where: { id: bedId }, include: { room: true } });
+  if (!targetBed) return res.status(404).json({ error: 'Target bed not found' });
+  if (targetBed.status === 'reserved') {
+    return res.status(400).json({
+      error: `Bed ${targetBed.bedNumber} in Room ${targetBed.room.roomNumber} is reserved under Group Split. Unlock Group Split on this room first to assign a resident.`
+    });
+  }
   let student = null;
   if (studentName) {
     student = await prisma.student.findFirst({
@@ -1985,6 +2110,11 @@ app.post('/api/beds/transfer', async (req, res) => {
     }
     if (!targetBed) {
       return res.status(404).json({ error: 'Target bed not found' });
+    }
+    if (targetBed.status === 'reserved') {
+      return res.status(400).json({
+        error: `Bed ${targetBed.bedNumber} in Room ${targetBed.room.roomNumber} is reserved under Group Split. Unlock Group Split first.`
+      });
     }
 
     const sourceStudentName = sourceBed.student?.name || 'Resident';
@@ -2981,14 +3111,15 @@ app.get('/api/floor-plan/:buildingId', async (req, res) => {
   for (const room of rooms) {
     if (!floors[room.floor]) floors[room.floor] = [];
     const occupied = room.beds.filter(b => b.status === 'occupied').length;
+    const available = room.beds.filter(b => b.status === 'available').length;
     floors[room.floor].push({
       id: room.id,
       roomNumber: room.roomNumber,
       floor: room.floor,
       capacity: room.beds.length,
       occupied,
-      available: room.beds.length - occupied,
-      status: occupied === room.beds.length ? 'full' : occupied === 0 ? 'available' : 'partial',
+      available,
+      status: available === 0 && occupied > 0 ? 'full' : occupied === 0 && available === room.beds.length ? 'available' : 'partial',
       beds: room.beds.map(b => ({
         id: b.id,
         bedNumber: b.bedNumber,
