@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Calendar, IndianRupee, BedDouble, Layers3, Search, Plus, Printer, Banknote, Smartphone, CheckCircle2, Phone, GraduationCap, User, XCircle, Home, UserX, ArrowRightLeft, ChevronDown, ChevronRight, Check, ArrowRight, X, Clock } from 'lucide-react';
+import { Calendar, IndianRupee, BedDouble, Layers3, Search, Plus, Printer, Banknote, Smartphone, CheckCircle2, Phone, GraduationCap, User, XCircle, Home, UserX, ArrowRightLeft, ChevronDown, ChevronRight, Check, ArrowRight, X, Clock, Lock } from 'lucide-react';
 import Modal from '../components/Modal';
 import EditBuildingModal from '../components/EditBuildingModal';
+import RoomGroupSplitModal from '../components/RoomGroupSplitModal';
 import { useToast } from '../components/ToastContext';
 import { PrintReceiptModal } from './Fees';
 
@@ -37,11 +38,14 @@ function BedRow({
   onOpenTransferModal?: () => void;
 }) {
   const isOccupied = bed.status === 'occupied';
+  const isReserved = bed.status === 'reserved';
   const isPaid = bed.feeStatus === 'Paid' || bed.feeStatus === 'Completed';
   const isUpcoming = bed.feeStatus === 'Upcoming';
   const isNotEnrolled = bed.feeStatus === 'Not Enrolled';
 
-  const dotColor = !isOccupied
+  const dotColor = isReserved
+    ? '#a855f7'
+    : !isOccupied
     ? 'var(--border-light)'
     : isPaid
     ? 'var(--success)'
@@ -72,9 +76,9 @@ function BedRow({
       {/* Bed number */}
       <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', minWidth: 16, flexShrink: 0 }}>{bed.bedIndex}</span>
 
-      {/* Student name or vacant */}
-      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.82rem', fontWeight: isOccupied ? 600 : 400, color: isOccupied ? 'var(--text-main)' : 'var(--text-muted)', opacity: isOccupied ? 1 : 0.45 }}>
-        {isOccupied ? bed.student : '—'}
+      {/* Student name or vacant/reserved */}
+      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.82rem', fontWeight: isOccupied ? 600 : 500, color: isReserved ? '#c084fc' : isOccupied ? 'var(--text-main)' : 'var(--text-muted)', opacity: isOccupied || isReserved ? 1 : 0.45 }}>
+        {isOccupied ? bed.student : isReserved ? 'Reserved (Group Split)' : '—'}
       </div>
 
       {/* Action */}
@@ -130,6 +134,10 @@ function BedRow({
               <UserX size={10} />
             </button>
           </>
+        ) : isReserved ? (
+          <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '2px 7px', borderRadius: 5, background: 'rgba(168,85,247,0.12)', color: '#c084fc', border: '1px solid rgba(168,85,247,0.28)', display: 'inline-flex', alignItems: 'center', gap: 3, whiteSpace: 'nowrap' }}>
+            <Lock size={9} /> Locked
+          </span>
         ) : (
           <button onClick={onAllocate}
             style={{ padding: '3px 10px', fontSize: '0.62rem', borderRadius: 5, border: '1px dashed rgba(249,115,22,0.3)', background: 'rgba(249,115,22,0.04)', color: 'var(--primary)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px', transition: 'all 0.15s' }}
@@ -143,16 +151,17 @@ function BedRow({
   );
 }
 
-function PremiumRoomCard({ room, onAllocate, onPay, onPrint, onStudentClick, onUnpay, onDeallocate, onTransfer, onOpenTransferModal, isMobile, onOpenMobileBeds }: {
-  room: any; onRoomClick?: () => void; onAllocate: (bed: any) => void; onPay: (bed: any) => void; onPrint: (bed: any) => void; onStudentClick: (bed: any) => void; onUnpay: (bed: any) => void; onDeallocate: (bed: any) => void; onTransfer: (sourceBedId: string, targetBedId: string) => void; onOpenTransferModal?: (bed: any) => void; isMobile?: boolean; onOpenMobileBeds?: () => void;
+function PremiumRoomCard({ room, onAllocate, onPay, onPrint, onStudentClick, onUnpay, onDeallocate, onTransfer, onOpenTransferModal, onOpenGroupSplit, isMobile, onOpenMobileBeds }: {
+  room: any; onRoomClick?: () => void; onAllocate: (bed: any) => void; onPay: (bed: any) => void; onPrint: (bed: any) => void; onStudentClick: (bed: any) => void; onUnpay: (bed: any) => void; onDeallocate: (bed: any) => void; onTransfer: (sourceBedId: string, targetBedId: string) => void; onOpenTransferModal?: (bed: any) => void; onOpenGroupSplit?: (room: any) => void; isMobile?: boolean; onOpenMobileBeds?: () => void;
 }) {
   const [expandedMobile, setExpandedMobile] = useState(false);
   const sortedBeds = [...(room.beds || [])].sort((a: any, b: any) => (a.bedIndex || a.bedNumber || 0) - (b.bedIndex || b.bedNumber || 0));
   const paidCount = sortedBeds.filter((b: any) => b.status === 'occupied' && (b.feeStatus === 'Paid' || b.feeStatus === 'Completed')).length;
   const pendingCount = sortedBeds.filter((b: any) => b.status === 'occupied' && b.feeStatus === 'Pending').length;
   const upcomingCount = sortedBeds.filter((b: any) => b.status === 'occupied' && b.feeStatus === 'Upcoming').length;
-  const emptyCount = room.capacity - room.occupied;
-  const occupancyPct = room.capacity > 0 ? Math.round((room.occupied / room.capacity) * 100) : 0;
+  const reservedCount = sortedBeds.filter((b: any) => b.status === 'reserved').length;
+  const emptyCount = sortedBeds.filter((b: any) => b.status === 'available').length;
+  const occupancyPct = room.capacity > 0 ? Math.round(((room.occupied + reservedCount) / room.capacity) * 100) : 0;
 
   const statusColor = room.status === 'available' ? '#22c55e' : room.status === 'full' ? '#ef4444' : '#eab308';
 
@@ -211,6 +220,33 @@ function PremiumRoomCard({ room, onAllocate, onPay, onPrint, onStudentClick, onU
                 {emptyCount} Vacant
               </span>
             )}
+            {reservedCount > 0 && (
+              <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '2px 7px', borderRadius: 10, background: 'rgba(168,85,247,0.14)', color: '#c084fc', border: '1px solid rgba(168,85,247,0.3)' }}>
+                {reservedCount} Reserved
+              </span>
+            )}
+            {onOpenGroupSplit && (room.isGroupSplit || (room.occupied > 0 && emptyCount > 0)) && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onOpenGroupSplit(room); }}
+                title={room.isGroupSplit ? `Group Split active (+₹${room.extraFeePerResident}/mo)` : 'Reserve empty bed(s) & split cost among current residents'}
+                style={{
+                  fontSize: '0.62rem',
+                  fontWeight: 700,
+                  padding: '2px 7px',
+                  borderRadius: 10,
+                  background: room.isGroupSplit ? 'rgba(249,115,22,0.15)' : 'rgba(255,255,255,0.05)',
+                  color: room.isGroupSplit ? 'var(--primary)' : 'var(--text-muted)',
+                  border: `1px solid ${room.isGroupSplit ? 'rgba(249,115,22,0.38)' : 'rgba(255,255,255,0.12)'}`,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 3
+                }}
+              >
+                <Lock size={9} /> {room.isGroupSplit ? `Split +₹${Number(room.extraFeePerResident || 0).toLocaleString('en-IN')}` : 'Split'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -236,6 +272,7 @@ function PremiumRoomCard({ room, onAllocate, onPay, onPrint, onStudentClick, onU
         <div style={{ padding: '8px 10px 10px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
           {(expandedMobile ? sortedBeds : sortedBeds.slice(0, 3)).map((bed: any, idx: number) => {
             const isOccupied = bed.status === 'occupied';
+            const isReserved = bed.status === 'reserved';
             const isPaid = bed.feeStatus === 'Paid' || bed.feeStatus === 'Completed';
             const studentName = bed.student || bed.studentName;
             return (
@@ -247,8 +284,10 @@ function PremiumRoomCard({ room, onAllocate, onPay, onPrint, onStudentClick, onU
                   justifyContent: 'space-between',
                   padding: '7px 9px',
                   borderRadius: 10,
-                  background: isOccupied ? 'rgba(255,255,255,0.025)' : 'rgba(34,197,94,0.035)',
-                  border: isOccupied 
+                  background: isReserved ? 'rgba(168,85,247,0.06)' : isOccupied ? 'rgba(255,255,255,0.025)' : 'rgba(34,197,94,0.035)',
+                  border: isReserved
+                    ? '1px dashed rgba(168,85,247,0.3)'
+                    : isOccupied
                     ? (isPaid ? '1px solid rgba(255,255,255,0.06)' : '1px solid rgba(234,179,8,0.25)')
                     : '1px dashed rgba(34,197,94,0.25)',
                   gap: '8px'
@@ -285,6 +324,10 @@ function PremiumRoomCard({ room, onAllocate, onPay, onPrint, onStudentClick, onU
                     >
                       {studentName}
                     </div>
+                  ) : isReserved ? (
+                    <span style={{ fontSize: '0.74rem', color: '#c084fc', fontWeight: 600 }}>
+                      Reserved (Group Split)
+                    </span>
                   ) : (
                     <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
                       Vacant Bed
@@ -331,6 +374,10 @@ function PremiumRoomCard({ room, onAllocate, onPay, onPrint, onStudentClick, onU
                         </button>
                       )}
                     </>
+                  ) : isReserved ? (
+                    <span style={{ fontSize: '0.66rem', fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: 'rgba(168,85,247,0.14)', color: '#c084fc', border: '1px solid rgba(168,85,247,0.3)' }}>
+                      Locked
+                    </span>
                   ) : (
                     <button
                       type="button"
@@ -1000,6 +1047,7 @@ export default function Rooms() {
   const [viewingStudent, setViewingStudent] = useState<any>(null);
   const [transferringSourceBed, setTransferringSourceBed] = useState<any>(null);
   const [showEditLayoutModal, setShowEditLayoutModal] = useState<boolean>(false);
+  const [splittingRoom, setSplittingRoom] = useState<any>(null);
   
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [mobileBedsRoom, setMobileBedsRoom] = useState<any>(null);
@@ -1443,6 +1491,7 @@ export default function Rooms() {
                           onDeallocate={(bed) => handleDeallocateBed(bed)}
                           onTransfer={(sourceBedId, targetBedId) => handleTransferBed(sourceBedId, targetBedId)}
                           onOpenTransferModal={(bed) => setTransferringSourceBed(bed)}
+                          onOpenGroupSplit={(r) => setSplittingRoom(r)}
                           isMobile={isMobile}
                           onOpenMobileBeds={() => setMobileBedsRoom(room)}
                         />
@@ -1589,6 +1638,15 @@ export default function Rooms() {
             setShowEditLayoutModal(false);
             handleRefresh();
           }}
+        />
+      )}
+
+      {splittingRoom && (
+        <RoomGroupSplitModal
+          room={splittingRoom}
+          monthlyFee={monthlyFee}
+          onClose={() => setSplittingRoom(null)}
+          onSuccess={handleRefresh}
         />
       )}
     </div>

@@ -189,6 +189,19 @@ export function getCycleForMonth(joinDay: number, monthStr: string): { cycleStar
   return { cycleStart: cycleDueDate, cycleEnd, cycleDueDate, cycleLabel };
 }
 
+export function resolveRoomSplitSurcharge(student: StudentWithFeesAndBeds, monthStr: string): number {
+  const bed = student.beds && student.beds.length > 0 ? student.beds[0] : null;
+  const room = bed?.room;
+  if (!room || !room.isGroupSplit) return 0;
+  const extra = Math.max(0, Math.round(Number(room.extraFeePerResident) || 0));
+  if (extra <= 0) return 0;
+  const effectiveMonth = room.splitEffectiveMonth;
+  if (effectiveMonth && /^\d{4}-\d{2}$/.test(effectiveMonth) && monthStr < effectiveMonth) {
+    return 0;
+  }
+  return extra;
+}
+
 /**
  * Resolves the expected monthly fee for a given month ("YYYY-MM").
  * Supports effective-date fee schedules, e.g. 5500 prior to 2026-11, and 6000 from 2026-11 onwards.
@@ -390,9 +403,10 @@ export function computeStudentBillingLedger(
     if (!isMonthPaused(mStr, pauseRanges)) {
       const { cycleStart, cycleEnd, cycleDueDate, cycleLabel } = getCycleForMonth(joinDay, mStr);
       const isDue = cycleDueDate <= refDateStart;
-      const cycleFee = standardMonthlyFee !== undefined && standardMonthlyFee !== settings.monthlyFee
+      const baseCycleFee = standardMonthlyFee !== undefined && standardMonthlyFee !== settings.monthlyFee
         ? standardMonthlyFee
         : getMonthlyFeeForMonth(mStr, settings);
+      const cycleFee = baseCycleFee + resolveRoomSplitSurcharge(student, mStr);
 
       if (isDue) {
         dueCycles.push({
@@ -620,10 +634,11 @@ export function getStudentMonthFeeStatus(
 
   while (mIter <= monthStr) {
     if (!billedMonthSet.has(mIter)) {
-      const iterFee =
+      const baseIterFee =
         standardMonthlyFee !== undefined && standardMonthlyFee !== settings.monthlyFee
           ? standardMonthlyFee
           : getMonthlyFeeForMonth(mIter, settings);
+      const iterFee = baseIterFee + resolveRoomSplitSurcharge(student, mIter);
       const covered = Math.min(remainingAdvance, iterFee);
       if (mIter === monthStr) {
         coveredByAdvance = covered > 0;
