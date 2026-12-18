@@ -465,31 +465,46 @@ function buildOwnerDueListEmail(params: {
   return { textSummary, htmlSummary };
 }
 
+export interface ScheduledCronDispatchDeps {
+  prismaClient?: Pick<PrismaClient, 'student'>;
+  getSettings?: typeof readSettings;
+  sendStudentEmailFn?: typeof sendFeeReminderEmail;
+  sendOwnerEmailFn?: typeof sendEmail;
+  now?: Date;
+}
+
 /**
  * Scheduled cron dispatch:
- * - Automatically emails ONLY overdue students (to student.email, English reminder).
- * - Emails the full due list summary to the hostel owner (Hostel Email or EMAIL_ADDRESS).
+ * - Always compiles and emails the full daily due list to the hostel owner (Hostel Email or EMAIL_ADDRESS),
+ *   even if the automated student email cron toggle is turned OFF.
+ * - Automatically emails overdue students (to student.email, English reminder) only when dailyCronEnabled !== false.
  * - Parent messages (Telugu text + MP3 voice note + WhatsApp) remain manual-only.
  */
-export async function executeScheduledStudentCronDispatch(): Promise<{
+export async function executeScheduledStudentCronDispatch(
+  deps?: ScheduledCronDispatchDeps
+): Promise<{
   totalPendingCount: number;
   studentEmailsSent: number;
   ownerEmailSent: boolean;
 }> {
-  const settings = readSettings();
-  if (settings.dailyCronEnabled === false) {
-    console.log('[Cron Fee Reminder]: Skipped automated dispatch because Daily Email Cron is turned OFF.');
-    return { totalPendingCount: 0, studentEmailsSent: 0, ownerEmailSent: false };
-  }
+  const db = deps?.prismaClient || prisma;
+  const settings = (deps?.getSettings || readSettings)();
+  const sendStudentEmailFn = deps?.sendStudentEmailFn || sendFeeReminderEmail;
+  const sendOwnerEmailFn = deps?.sendOwnerEmailFn || sendEmail;
+  const now = deps?.now || new Date();
 
-  const currentMonthStr = toMonthString(new Date());
+  const sendStudentEmails = settings.dailyCronEnabled !== false;
+  const currentMonthStr = toMonthString(now);
   const currentMonthName = formatMonthLabel(currentMonthStr);
   const hostelName = settings.hostelName || 'VMR Hostel';
   const standardFee = settings.monthlyFee || 5500;
 
-  console.log(`[Cron Fee Reminder]: Scanning active students for pending dues (${currentMonthName})...`);
+  console.log(
+    `[Cron Fee Reminder]: Scanning active students for pending dues (${currentMonthName})... ` +
+    `[Student emails: ${sendStudentEmails ? 'ON' : 'OFF (owner due list only)'}]`
+  );
 
-  const activeStudents = await prisma.student.findMany({
+  const activeStudents = await db.student.findMany({
     where: { status: 'Active' },
     include: {
       beds: { include: { room: { include: { building: true } } } },
@@ -497,7 +512,7 @@ export async function executeScheduledStudentCronDispatch(): Promise<{
     }
   });
 
-  const studentStatuses = activeStudents.map(s => calculateStudentDueStatus(s, standardFee));
+  const studentStatuses = activeStudents.map(s => calculateStudentDueStatus(s, standardFee, now));
   const pendingStatuses = studentStatuses.filter(s => s.pendingMonthsCount > 0);
   const totalArrears = pendingStatuses.reduce((sum, s) => sum + s.totalPendingAmount, 0);
 
@@ -515,9 +530,9 @@ export async function executeScheduledStudentCronDispatch(): Promise<{
     const monthsList = s.pendingMonths.map(p => `${p.monthLabel} (₹${p.amount.toLocaleString('en-IN')})`);
     const studentEmail = s.email?.trim() || null;
 
-    let emailStatus = 'NO STUDENT EMAIL';
-    if (studentEmail) {
-      const emailRes = await sendFeeReminderEmail(
+    let emailStatus = sendStudentEmails ? 'NO STUDENT EMAIL' : 'SKIPPED (CRON OFF)';
+    if (sendStudentEmails && studentEmail) {
+      const emailRes = await sendStudentEmailFn(
         studentEmail,
         s.studentName,
         s.totalPendingAmount,
@@ -547,14 +562,21 @@ export async function executeScheduledStudentCronDispatch(): Promise<{
   let ownerEmailSent = false;
 
   if (ownerEmail) {
+    const studentNoticeHtml = sendStudentEmails
+      ? `Student reminders sent: <strong>${studentEmailsSent}/${pendingStatuses.length}</strong>.`
+      : `Daily Student Email Cron is <strong>OFF</strong> (student emails skipped; owner due list remains active).`;
+    const studentSummaryText = sendStudentEmails
+      ? `Student emails sent: ${studentEmailsSent}`
+      : 'Student emails: OFF (owner due list only)';
+
     const { textSummary, htmlSummary } = buildOwnerDueListEmail({
       title: `Daily Fee Due List (${currentMonthName})`,
-      introHtml: `<strong>${pendingStatuses.length}</strong> resident(s) currently have pending dues totaling <strong style="color: #d32f2f;">₹${totalArrears.toLocaleString('en-IN')}</strong>. Student reminders sent: <strong>${studentEmailsSent}/${pendingStatuses.length}</strong>. <em>(Parent Telugu + voice reminders remain manual.)</em>`,
-      summaryHeader: `DAILY FEE DUE LIST (${currentMonthName}): ${pendingStatuses.length} student(s) owing ₹${totalArrears.toLocaleString('en-IN')} | Student emails sent: ${studentEmailsSent}`,
+      introHtml: `<strong>${pendingStatuses.length}</strong> resident(s) currently have pending dues totaling <strong style="color: #d32f2f;">₹${totalArrears.toLocaleString('en-IN')}</strong>. ${studentNoticeHtml} <em>(Parent Telugu + voice reminders remain manual.)</em>`,
+      summaryHeader: `DAILY FEE DUE LIST (${currentMonthName}): ${pendingStatuses.length} student(s) owing ₹${totalArrears.toLocaleString('en-IN')} | ${studentSummaryText}`,
       rows: ownerRows
     });
 
-    const ownerRes = await sendEmail(
+    const ownerRes = await sendOwnerEmailFn(
       ownerEmail,
       `${hostelName} Daily Due List (${pendingStatuses.length} Students · ₹${totalArrears.toLocaleString('en-IN')})`,
       textSummary,
@@ -602,12 +624,16 @@ function scheduleCronJob(cronExpr: string) {
     },
     { timezone }
   );
-  console.log(`[Fee Reminder Cron]: Scheduled student + owner due-list cron (${cronExpr} ${timezone}). Parent Telugu/voice reminders remain manual.`);
+  const studentModeLabel = readSettings().dailyCronEnabled !== false
+    ? 'student + owner due-list'
+    : 'owner due-list only (student emails OFF)';
+  console.log(`[Fee Reminder Cron]: Scheduled ${studentModeLabel} cron (${cronExpr} ${timezone}). Parent Telugu/voice reminders remain manual.`);
 }
 
 /**
  * Reminder scheduler status metadata:
- * Cron runs automatically for overdue student emails + owner due list;
+ * Owner daily due list always runs on schedule;
+ * Student automated emails follow `dailyCronEnabled`;
  * Parent reminders (Telugu text + MP3 voice note + WhatsApp) are manual-only.
  */
 export function getReminderScheduleSettings() {
@@ -619,7 +645,8 @@ export function getReminderScheduleSettings() {
     cronExpr: activeCronExpr,
     timezone: process.env.REMINDER_TIMEZONE || 'Asia/Kolkata',
     dailyCronEnabled,
-    active: dailyCronEnabled && Boolean(activeCronTask)
+    ownerDailyListActive: Boolean(activeCronTask),
+    active: Boolean(activeCronTask)
   };
 }
 
@@ -639,11 +666,13 @@ export async function setReminderCronEnabled(enabled: boolean, timeStr?: string)
     : settings.reminderTime || currentScheduledTime;
   currentScheduledTime = targetTime;
   await saveSettings(prisma, { dailyCronEnabled: enabled, reminderTime: targetTime });
-  if (!enabled) {
-    stopCronJob();
-    console.log('[Fee Reminder Cron]: Daily email cron turned OFF by admin.');
+  const desiredExpr = resolveCronExprForSettings(targetTime);
+  if (!activeCronTask || activeCronExpr !== desiredExpr) {
+    scheduleCronJob(desiredExpr);
   } else {
-    scheduleCronJob(resolveCronExprForSettings(targetTime));
+    console.log(
+      `[Fee Reminder Cron]: Student daily emails turned ${enabled ? 'ON' : 'OFF'} by admin. Owner daily due list stays scheduled (${desiredExpr}).`
+    );
   }
   return getReminderScheduleSettings();
 }
@@ -655,12 +684,9 @@ export async function updateReminderScheduleTime(timeStr: string) {
   }
   currentScheduledTime = timeStr;
   const updated = await saveSettings(prisma, { reminderTime: timeStr });
-  if (updated.dailyCronEnabled !== false) {
-    scheduleCronJob(timeToCronExpr(timeStr));
-  } else {
-    stopCronJob();
-    activeCronExpr = timeToCronExpr(timeStr);
-    console.log(`[Fee Reminder Cron]: Updated time to ${timeStr} while Daily Email Cron remains OFF.`);
+  scheduleCronJob(timeToCronExpr(timeStr));
+  if (updated.dailyCronEnabled === false) {
+    console.log(`[Fee Reminder Cron]: Updated owner due-list cron to ${timeStr} while student daily emails remain OFF.`);
   }
   return getReminderScheduleSettings();
 }
@@ -670,11 +696,5 @@ export async function initReminderScheduler() {
   const configuredTime = settings.reminderTime || '19:00';
   currentScheduledTime = configuredTime;
   const cronExpr = resolveCronExprForSettings(configuredTime);
-  activeCronExpr = cronExpr;
-  if (settings.dailyCronEnabled === false) {
-    stopCronJob();
-    console.log('[Fee Reminder Cron]: Initialized in OFF (paused) state per admin settings.');
-    return;
-  }
   scheduleCronJob(cronExpr);
 }

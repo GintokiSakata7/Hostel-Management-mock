@@ -269,7 +269,7 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
           <div style={{ minWidth: 0, flex: '1 1 220px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-main)' }}>
-                Daily Email Cron
+                Daily Student Email Cron
               </span>
               <span
                 style={{
@@ -282,13 +282,15 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
                   border: `1px solid ${form.dailyCronEnabled !== false ? 'rgba(34,197,94,0.3)' : 'rgba(234,179,8,0.3)'}`
                 }}
               >
-                {form.dailyCronEnabled !== false ? `ON · ${form.reminderTime || '19:00'} IST` : 'OFF · Paused'}
+                {form.dailyCronEnabled !== false
+                  ? `ON · ${form.reminderTime || '19:00'} IST`
+                  : `OFF · Owner List ${form.reminderTime || '19:00'} IST`}
               </span>
             </div>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}>
               {form.dailyCronEnabled !== false
                 ? 'Automatically sends daily overdue emails to students and the due list to the owner.'
-                : 'Automated daily emails are paused. Manual Remind buttons still work.'}
+                : 'Student reminder emails are paused, but the owner still receives the daily list of due students.'}
             </div>
           </div>
           <button
@@ -335,8 +337,8 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
           </button>
         </div>
 
-        <div className="settings-grid" style={{ alignItems: 'end', marginBottom: '0.85rem', opacity: form.dailyCronEnabled !== false ? 1 : 0.6 }}>
-          <SettingField label="Daily Student & Owner Due-List Cron Time (IST)" icon={Clock}>
+        <div className="settings-grid" style={{ alignItems: 'end', marginBottom: '0.85rem' }}>
+          <SettingField label="Daily Owner Due-List & Student Cron Time (IST)" icon={Clock}>
             <input
               className="custom-input"
               type="time"
@@ -346,7 +348,7 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
           </SettingField>
         </div>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', margin: 0, lineHeight: 1.6 }}>
-          Daily cron automatically emails overdue <strong>students</strong> (to their student email) and sends the full <strong>Due List</strong> to the owner&apos;s configured <strong>Hostel Email</strong>. <strong>Parent reminders</strong> (Telugu text + MP3 voice note + WhatsApp) stay <strong>manual-only</strong> via the <strong>Remind</strong> button in <strong>Students</strong> or <strong>Fees Management</strong>.
+          Daily cron always emails the full <strong>Due List</strong> to the owner&apos;s configured <strong>Hostel Email</strong> at the scheduled time, even when student reminders are turned OFF. Overdue <strong>student</strong> emails are sent only while the cron toggle is ON, and <strong>parent reminders</strong> (Telugu text + MP3 voice note + WhatsApp) stay <strong>manual-only</strong> via the <strong>Remind</strong> button in <strong>Students</strong> or <strong>Fees Management</strong>.
         </p>
       </SectionCard>
 
