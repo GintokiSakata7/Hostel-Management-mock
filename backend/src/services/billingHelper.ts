@@ -195,13 +195,13 @@ export function getCycleForMonth(joinDay: number, monthStr: string): { cycleStar
  */
 export function getMonthlyFeeForMonth(monthStr: string, settings?: any): number {
   const currentSettings = settings || readSettings();
-  const defaultFee = Number(currentSettings.monthlyFee) || 6999;
+  const defaultFee = Number(currentSettings.monthlyFee) || 6000;
   const previousFee = currentSettings.previousMonthlyFee !== undefined && currentSettings.previousMonthlyFee !== null
     ? Number(currentSettings.previousMonthlyFee)
-    : 6000;
+    : 5500;
   const effectiveMonth = currentSettings.feeEffectiveMonth !== undefined && currentSettings.feeEffectiveMonth !== null
     ? String(currentSettings.feeEffectiveMonth)
-    : (currentSettings.feeSchedule ? '' : '2026-11');
+    : (currentSettings.feeSchedule ? '' : '2026-05');
 
   // Effective Month policy: Prior to effective month uses previousMonthlyFee, from effective month onwards uses monthlyFee
   if (effectiveMonth) {
@@ -228,7 +228,7 @@ export function getMonthlyFeeForMonth(monthStr: string, settings?: any): number 
         }
         return Number(sorted[sorted.length - 1].fee);
       }
-    } catch (e) {}
+    } catch (e) { }
   }
 
   return defaultFee;
@@ -464,6 +464,220 @@ export function computeStudentBillingLedger(
     pendingCycles,
     latestPaidMonth
   };
+}
+
+export interface FeePeriodBreakdownItem {
+  month: string;
+  monthLabel: string;
+  cycleLabel: string;
+  amountApplied: number;
+  expectedAmount: number;
+  isPartial: boolean;
+}
+
+export interface ComputedFeePeriod {
+  feeId: string;
+  periodLabel: string;
+  cycleRangeLabel: string;
+  coveredMonths: FeePeriodBreakdownItem[];
+  surplusCredit: number;
+}
+
+export interface StudentFeePeriodsResult {
+  ledger: StudentBillingLedger;
+  byFeeId: Map<string, ComputedFeePeriod>;
+}
+
+function formatShortMonthYear(monthStr: string): string {
+  if (!monthStr || !/^\d{4}-\d{2}$/.test(monthStr)) return monthStr;
+  const [y, m] = monthStr.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+}
+
+/**
+ * Maps each completed Fee payment of a student to the exact billing cycle(s) and date range
+ * it covers under FIFO allocation, supporting single-month, multi-month lump-sum, partial,
+ * opening arrears, and advance payments.
+ */
+export function computeStudentFeePeriods(
+  student: StudentWithFeesAndBeds,
+  standardMonthlyFee?: number,
+  referenceDate: Date = new Date()
+): StudentFeePeriodsResult {
+  const settings = readSettings();
+  const ledger = computeStudentBillingLedger(student, standardMonthlyFee, referenceDate);
+  const joinDate = student.dateOfJoining ? new Date(student.dateOfJoining) : new Date();
+  const joinDay = joinDate.getDate() || 1;
+  const pauseRanges = parsePauseRanges((student as any).pauseHistory);
+  const openingBalance = Number((student as any).openingBalance) || 0;
+  const openingAdvance = openingBalance < 0 ? Math.abs(openingBalance) : 0;
+
+  type Slot = {
+    month: string;
+    monthLabel: string;
+    cycleLabel: string;
+    cycleStart: Date;
+    cycleEnd: Date;
+    expectedAmount: number;
+    remaining: number;
+  };
+
+  const slots: Slot[] = ledger.dueCycles.map(c => ({
+    month: c.month,
+    monthLabel: c.monthLabel,
+    cycleLabel: c.cycleLabel,
+    cycleStart: c.cycleStart,
+    cycleEnd: c.cycleEnd,
+    expectedAmount: c.expectedAmount,
+    remaining: c.expectedAmount
+  }));
+
+  const completedFees = (student.fees || [])
+    .filter(f => f.status === 'Completed')
+    .sort((a, b) => {
+      const timeDiff = new Date(a.date).getTime() - new Date(b.date).getTime();
+      if (timeDiff !== 0) return timeDiff;
+      const monthDiff = String(a.month || '').localeCompare(String(b.month || ''));
+      if (monthDiff !== 0) return monthDiff;
+      return String(a.id).localeCompare(String(b.id));
+    });
+
+  let nextAdvanceMonth: string | null = null;
+  for (let i = slots.length - 1; i >= 0; i--) {
+    if (slots[i].month !== 'OPENING') {
+      nextAdvanceMonth = addMonths(slots[i].month, 1);
+      break;
+    }
+  }
+  if (!nextAdvanceMonth) {
+    const rawBillingStart = (student as any).billingStartMonth as string | null | undefined;
+    if (rawBillingStart && /^\d{4}-\d{2}$/.test(rawBillingStart)) {
+      nextAdvanceMonth = rawBillingStart;
+    } else if (completedFees[0]?.month && /^\d{4}-\d{2}$/.test(completedFees[0].month)) {
+      nextAdvanceMonth = completedFees[0].month;
+    } else {
+      nextAdvanceMonth = toMonthString(joinDate);
+    }
+  }
+
+  const appendNextSlot = () => {
+    let guard = 0;
+    while (guard < 48 && nextAdvanceMonth) {
+      const candidate = nextAdvanceMonth;
+      nextAdvanceMonth = addMonths(candidate, 1);
+      guard++;
+      if (isMonthPaused(candidate, pauseRanges)) continue;
+      const { cycleStart, cycleEnd, cycleLabel } = getCycleForMonth(joinDay, candidate);
+      const cycleFee = standardMonthlyFee !== undefined && standardMonthlyFee !== settings.monthlyFee
+        ? standardMonthlyFee
+        : getMonthlyFeeForMonth(candidate, settings);
+      slots.push({
+        month: candidate,
+        monthLabel: formatMonthLabel(candidate),
+        cycleLabel,
+        cycleStart,
+        cycleEnd,
+        expectedAmount: cycleFee,
+        remaining: cycleFee
+      });
+      return true;
+    }
+    return false;
+  };
+
+  // Apply opening pre-software advance FIFO before software fee payments
+  let advPool = openingAdvance;
+  let slotCursor = 0;
+  while (advPool > 0) {
+    if (slotCursor >= slots.length && !appendNextSlot()) break;
+    const slot = slots[slotCursor];
+    const take = Math.min(advPool, slot.remaining);
+    slot.remaining -= take;
+    advPool -= take;
+    if (slot.remaining <= 0) slotCursor++;
+  }
+
+  const byFeeId = new Map<string, ComputedFeePeriod>();
+
+  for (const fee of completedFees) {
+    let amt = Math.max(0, Number(fee.amount) || 0);
+    const coveredMonths: FeePeriodBreakdownItem[] = [];
+    let guard = 0;
+
+    while (amt > 0 && guard < 36) {
+      if (slotCursor >= slots.length && !appendNextSlot()) break;
+      const slot = slots[slotCursor];
+      if (slot.remaining <= 0) {
+        slotCursor++;
+        continue;
+      }
+      const take = Math.min(amt, slot.remaining);
+      slot.remaining -= take;
+      amt -= take;
+      coveredMonths.push({
+        month: slot.month,
+        monthLabel: slot.monthLabel,
+        cycleLabel: slot.cycleLabel,
+        amountApplied: take,
+        expectedAmount: slot.expectedAmount,
+        isPartial: slot.remaining > 0
+      });
+      if (slot.remaining <= 0) {
+        slotCursor++;
+      }
+      guard++;
+    }
+
+    if (coveredMonths.length === 0 && fee.month && /^\d{4}-\d{2}$/.test(fee.month)) {
+      const { cycleLabel } = getCycleForMonth(joinDay, fee.month);
+      const expected = standardMonthlyFee !== undefined && standardMonthlyFee !== settings.monthlyFee
+        ? standardMonthlyFee
+        : getMonthlyFeeForMonth(fee.month, settings);
+      coveredMonths.push({
+        month: fee.month,
+        monthLabel: formatMonthLabel(fee.month),
+        cycleLabel,
+        amountApplied: Number(fee.amount) || 0,
+        expectedAmount: expected,
+        isPartial: (Number(fee.amount) || 0) < expected
+      });
+    }
+
+    const hasOpening = coveredMonths.some(m => m.month === 'OPENING');
+    const monthItems = coveredMonths.filter(m => m.month !== 'OPENING');
+
+    let periodLabel = fee.month ? formatMonthLabel(fee.month) : 'Fee Payment';
+    let cycleRangeLabel = '';
+
+    if (monthItems.length === 0 && hasOpening) {
+      const openingItem = coveredMonths[0];
+      periodLabel = openingItem?.isPartial ? 'Previous Balance (Partial)' : 'Previous Balance Settlement';
+      cycleRangeLabel = 'Brought Forward Dues';
+    } else if (monthItems.length === 1) {
+      const only = monthItems[0];
+      const base = only.isPartial ? `${only.monthLabel} (Partial)` : only.monthLabel;
+      periodLabel = hasOpening ? `Prev. Balance + ${base}` : base;
+      cycleRangeLabel = only.cycleLabel;
+    } else if (monthItems.length >= 2) {
+      const first = monthItems[0];
+      const last = monthItems[monthItems.length - 1];
+      const rangeStr = `${formatShortMonthYear(first.month)} – ${formatShortMonthYear(last.month)} (${monthItems.length} Mos)`;
+      periodLabel = hasOpening ? `Prev. Bal + ${rangeStr}` : rangeStr;
+      const firstCycle = getCycleForMonth(joinDay, first.month);
+      const lastCycle = getCycleForMonth(joinDay, last.month);
+      cycleRangeLabel = `${formatShortDate(firstCycle.cycleStart)} – ${formatShortDate(lastCycle.cycleEnd)}`;
+    }
+
+    byFeeId.set(fee.id, {
+      feeId: fee.id,
+      periodLabel,
+      cycleRangeLabel,
+      coveredMonths,
+      surplusCredit: amt
+    });
+  }
+
+  return { ledger, byFeeId };
 }
 
 /**

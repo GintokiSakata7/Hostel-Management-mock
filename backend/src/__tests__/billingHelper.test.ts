@@ -10,6 +10,7 @@ import {
   getMonthlyFeeForMonth,
   resolveInitialLedgerSnapshot,
   computeStudentBillingLedger,
+  computeStudentFeePeriods,
   getStudentMonthFeeStatus,
   calculateStudentDueStatus,
   type StudentWithFeesAndBeds,
@@ -120,6 +121,12 @@ describe('getMonthlyFeeForMonth schedule resolution', () => {
     assert.equal(getMonthlyFeeForMonth('2026-06', settings), 6500);
     assert.equal(getMonthlyFeeForMonth('2024-12', settings), 5500);
   });
+
+  it('uses clean default fee policy (5500 before May 2026, 6000 from May 2026 onwards)', () => {
+    assert.equal(getMonthlyFeeForMonth('2026-04'), 5500);
+    assert.equal(getMonthlyFeeForMonth('2026-05'), 6000);
+    assert.equal(getMonthlyFeeForMonth('2026-12'), 6000);
+  });
 });
 
 describe('resolveInitialLedgerSnapshot onboarding presets', () => {
@@ -184,11 +191,11 @@ describe('computeStudentBillingLedger FIFO billing', () => {
         makeFee('2026-10', 6000, 'Pending', 'f2'),   // non-completed must be ignored
       ],
     });
-    // Reference 15 Nov 2026: Sep (6000), Oct (6000), Nov (6999) + OPENING (2000) => totalBilled = 20999
+    // Reference 15 Nov 2026: Sep (6000), Oct (6000), Nov (6000) + OPENING (2000) => totalBilled = 20000
     const ledger = computeStudentBillingLedger(student, undefined, new Date(2026, 10, 15));
-    assert.equal(ledger.totalBilled, 20999);
+    assert.equal(ledger.totalBilled, 20000);
     assert.equal(ledger.totalPaid, 9000);
-    assert.equal(ledger.totalRemainingDue, 11999);
+    assert.equal(ledger.totalRemainingDue, 11000);
     assert.equal(ledger.advanceCredit, 0);
     assert.equal(ledger.latestPaidMonth, '2026-09');
     assert.equal(ledger.dueCycles[0].month, 'OPENING');
@@ -197,7 +204,7 @@ describe('computeStudentBillingLedger FIFO billing', () => {
     assert.equal(ledger.dueCycles[2].paidAmount, 1000);
     assert.equal(ledger.dueCycles[2].remainingDue, 5000);
     assert.equal(ledger.dueCycles[3].month, '2026-11');
-    assert.equal(ledger.dueCycles[3].expectedAmount, 6999);
+    assert.equal(ledger.dueCycles[3].expectedAmount, 6000);
   });
 
   it('skips paused intervals and stops accruing cycles when Vacated', () => {
@@ -250,5 +257,60 @@ describe('getStudentMonthFeeStatus and calculateStudentDueStatus', () => {
     assert.equal(summary.roomName, '101 (Main)');
     assert.equal(summary.totalPendingAmount, 6000);
     assert.equal(summary.pendingMonthsCount, 1);
+  });
+});
+
+describe('computeStudentFeePeriods receipt period mapping', () => {
+  it('maps single-month, multi-month lump-sum, opening balance, and partial payments accurately', () => {
+    const student = makeStudent({
+      dateOfJoining: new Date(2026, 8, 9), // 9 Sep 2026
+      openingBalance: 1500,
+      fees: [
+        // 1500 OPENING + 6000 Sep + 6000 Oct = 13500
+        makeFee('2026-09', 13500, 'Completed', 'f-multi'),
+        // 6000 Nov + 3000 partial Dec = 9000
+        { ...makeFee('2026-11', 9000, 'Completed', 'f-partial'), date: new Date(2026, 11, 9) },
+      ],
+    });
+
+    const result = computeStudentFeePeriods(student, undefined, new Date(2026, 11, 15));
+    const multi = result.byFeeId.get('f-multi');
+    assert.ok(multi);
+    assert.equal(multi.periodLabel, 'Prev. Bal + Sept 2026 – Oct 2026 (2 Mos)');
+    assert.equal(multi.cycleRangeLabel, '9 Sept 2026 – 8 Nov 2026');
+    assert.equal(multi.coveredMonths.length, 3);
+    assert.equal(multi.coveredMonths[0].month, 'OPENING');
+    assert.equal(multi.coveredMonths[0].amountApplied, 1500);
+    assert.equal(multi.coveredMonths[1].month, '2026-09');
+    assert.equal(multi.coveredMonths[2].month, '2026-10');
+
+    const partial = result.byFeeId.get('f-partial');
+    assert.ok(partial);
+    assert.equal(partial.coveredMonths.length, 2);
+    assert.equal(partial.coveredMonths[0].month, '2026-11');
+    assert.equal(partial.coveredMonths[0].isPartial, false);
+    assert.equal(partial.coveredMonths[1].month, '2026-12');
+    assert.equal(partial.coveredMonths[1].isPartial, true);
+    assert.equal(partial.coveredMonths[1].amountApplied, 3000);
+    assert.equal(result.ledger.totalRemainingDue, 3000);
+  });
+
+  it('handles single-month and early advance payments cleanly', () => {
+    const student = makeStudent({
+      dateOfJoining: new Date(2026, 11, 9), // 9 Dec 2026
+      fees: [
+        { ...makeFee('2026-12', 6000, 'Completed', 'f-early'), date: new Date(2026, 11, 5) },
+      ],
+    });
+
+    // Evaluated before 9 Dec due date so dueCycles is empty
+    const result = computeStudentFeePeriods(student, undefined, new Date(2026, 11, 5));
+    const early = result.byFeeId.get('f-early');
+    assert.ok(early);
+    assert.equal(early.periodLabel, 'December 2026');
+    assert.equal(early.coveredMonths.length, 1);
+    assert.equal(early.coveredMonths[0].month, '2026-12');
+    assert.ok(early.cycleRangeLabel.includes('2026'));
+    assert.ok(early.cycleRangeLabel.includes('2027'));
   });
 });

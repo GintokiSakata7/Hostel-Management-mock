@@ -284,88 +284,272 @@ function PaymentModal({ student, selectedMonth, onClose, onSuccess }: {
   );
 }
 
+function escapeReceiptHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatReceiptDate(rawDate?: string | null): string {
+  const datePart = (rawDate ? String(rawDate).split('T')[0] : '') || new Date().toISOString().split('T')[0];
+  const parts = datePart.split('-');
+  if (parts.length === 3) {
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+  return datePart;
+}
+
+function getVoucherDetails(record: any) {
+  const amountNum = Number(record.amount) || 0;
+  const periodLabel = record.periodLabel || record.monthLabel || '';
+  const cycleRange = record.cycleRangeLabel || record.cycleLabel || '';
+  const towardsDisplay =
+    periodLabel && cycleRange && !periodLabel.includes(cycleRange)
+      ? `${periodLabel} (${cycleRange})`
+      : periodLabel || cycleRange || '';
+
+  const addressDisplay = record.address ? String(record.address).trim() : '';
+  const roomDisplay = `${record.room || ''}${record.bedNumber ? ` (Bed ${record.bedNumber})` : ''}`.trim();
+
+  const isAdvanceMethod = record.method === 'Advance';
+  const advanceCredit = Number(record.advanceCredit) || 0;
+  const securityDeposit = Number(record.securityDeposit) || 0;
+  const remainingBalance =
+    record.remainingBalance !== undefined && record.remainingBalance !== null
+      ? Number(record.remainingBalance)
+      : record.totalPendingAmount !== undefined && record.totalPendingAmount !== null
+      ? Number(record.totalPendingAmount)
+      : null;
+
+  let advRsDisplay = '';
+  let advTowardsDisplay = '';
+  if (isAdvanceMethod) {
+    advRsDisplay = amountNum > 0 ? amountNum.toLocaleString('en-IN') : '';
+    advTowardsDisplay = 'Adjusted from Advance Held';
+  } else if (advanceCredit > 0) {
+    advRsDisplay = advanceCredit.toLocaleString('en-IN');
+    advTowardsDisplay = 'Rent Credit / Advance Balance';
+  }
+
+  const method = record.method || 'Cash';
+  const isCash = method === 'Cash';
+  const isUpi = method === 'UPI';
+  const isTransfer = method === 'Transfer' || method === 'Bank Transfer';
+  const upiNote = isUpi
+    ? [record.upiProvider, record.transactionRef ? `Ref: ${record.transactionRef}` : ''].filter(Boolean).join(' · ')
+    : '';
+  const coveredMonths: any[] = Array.isArray(record.coveredMonths) ? record.coveredMonths : [];
+
+  const paymentModeText =
+    isUpi && record.upiProvider
+      ? `${method} (${record.upiProvider})`
+      : isAdvanceMethod
+      ? 'Advance Held Adjustment'
+      : method;
+  const courseRollText = [
+    record.course ? `${record.course}${record.branch && record.branch !== 'General' ? ` · ${record.branch}` : ''}` : '',
+    record.rollNumber ? `Roll: ${record.rollNumber}` : ''
+  ].filter(Boolean).join(' · ');
+  const balanceText =
+    remainingBalance === null
+      ? '—'
+      : remainingBalance > 0
+      ? `₹${remainingBalance.toLocaleString('en-IN')} Outstanding`
+      : '₹0 (Fully Settled)';
+  const balanceColor = remainingBalance !== null && remainingBalance > 0 ? '#dc2626' : '#15803d';
+  const advanceOnFileText = [
+    securityDeposit > 0 ? `Security Deposit Held: ₹${securityDeposit.toLocaleString('en-IN')}` : '',
+    advanceCredit > 0 ? `Rent Overpayment Credit: ₹${advanceCredit.toLocaleString('en-IN')}` : ''
+  ].filter(Boolean).join(' · ');
+
+  return {
+    amountNum,
+    periodLabel,
+    cycleRange,
+    towardsDisplay,
+    addressDisplay,
+    roomDisplay,
+    advRsDisplay,
+    advTowardsDisplay,
+    securityDeposit,
+    advanceCredit,
+    remainingBalance,
+    method,
+    isCash,
+    isUpi,
+    isTransfer,
+    isAdvanceMethod,
+    upiNote,
+    coveredMonths,
+    paymentModeText,
+    courseRollText,
+    balanceText,
+    balanceColor,
+    advanceOnFileText
+  };
+}
+
 export function PrintReceiptModal({ record, onClose }: { record: any; onClose: () => void }) {
   const [alignMode, setAlignMode] = useState(false);
+  const [showDetailsStrip, setShowDetailsStrip] = useState(true);
   const [coords, setCoords] = useState({
     sno: { top: 26.9, left: 12.0, size: 2.7 },
     date: { top: 25.3, left: 80.1, size: 3.6 },
     paidStamp: { top: 87.0, left: 76.9, size: 3.2 },
     name: { top: 32.7, left: 31.1, size: 4.0 },
-    address: { top: 40.2, left: 12.0, size: 2.5 },
+    address: { top: 40.2, left: 12.0, size: 2.1 },
     candCell: { top: 52.4, left: 18.0, size: 2.2 },
     parCell: { top: 51.9, left: 64.1, size: 2.6 },
-    advRs: { top: 58.5, left: 15.0, size: 2.8 },
-    advTowards: { top: 58.5, left: 52.0, size: 2.5 },
+    advRs: { top: 58.5, left: 15.0, size: 2.5 },
+    advTowards: { top: 58.5, left: 51.0, size: 2.0 },
     feesRs: { top: 64.0, left: 14.0, size: 3.3 },
-    feesTowards: { top: 64.3, left: 54.0, size: 3.0 },
+    feesTowards: { top: 64.6, left: 51.0, size: 2.1 },
     checkCash: { top: 70.6, left: 23.3, size: 3.7 },
     checkUpi: { top: 70.6, left: 38.3, size: 3.8 },
     checkTransfer: { top: 70.6, left: 73.5, size: 3.6 },
     amountBox: { top: 79.5, left: 10.0, size: 4.0 },
-    room: { top: 79.5, left: 42.0, size: 3.5 }
+    room: { top: 79.5, left: 42.0, size: 3.1 }
   });
 
-  const [activeField, setActiveField] = useState<keyof typeof coords>('name');
+  const [activeField, setActiveField] = useState<keyof typeof coords>('feesTowards');
 
   const updateCoord = (axis: 'top' | 'left' | 'size', value: number) => {
     setCoords(prev => ({ ...prev, [activeField]: { ...prev[activeField], [axis]: value } }));
   };
 
+  const details = getVoucherDetails(record);
+  const formattedDate = formatReceiptDate(record.paymentDate || record.date);
+  const dynamicTowardsSize =
+    details.towardsDisplay.length > 44
+      ? Math.min(coords.feesTowards.size, 1.55)
+      : details.towardsDisplay.length > 32
+      ? Math.min(coords.feesTowards.size, 1.8)
+      : details.towardsDisplay.length > 22
+      ? Math.min(coords.feesTowards.size, 2.05)
+      : coords.feesTowards.size;
+  const dynamicRoomSize = details.roomDisplay.length > 14 ? Math.min(coords.room.size, 2.45) : coords.room.size;
+
   const handlePrint = () => {
     const win = window.open('', '_blank');
     if (!win) return;
-    
-    const dateStr = record.paymentDate || new Date().toISOString().split('T')[0];
-    const [dYear, dMonth, dDay] = dateStr.split('-');
-    const formattedDate = `${dDay}/${dMonth}/${dYear}`;
 
+    const coveredChipsHtml =
+      details.coveredMonths.length > 0
+        ? `<div class="strip-chips">${details.coveredMonths
+            .map(
+              (m: any) =>
+                `<span class="chip">${escapeReceiptHtml(m.monthLabel)} (${escapeReceiptHtml(m.cycleLabel)}): <strong>₹${Number(
+                  m.amountApplied || 0
+                ).toLocaleString('en-IN')}</strong>${m.isPartial ? ' <em>[Partial]</em>' : ''}</span>`
+            )
+            .join('')}</div>`
+        : '';
+
+    const detailsStripHtml = showDetailsStrip
+      ? `
+      <div class="invoice-strip">
+        <div class="strip-head">
+          <span>BILLING PERIOD &amp; INVOICE SUMMARY</span>
+          <span class="strip-badge" style="color:${details.balanceColor};border-color:${details.balanceColor};">
+            ${details.remainingBalance !== null && details.remainingBalance > 0 ? `BALANCE DUE: ₹${details.remainingBalance.toLocaleString('en-IN')}` : 'PAID · VERIFIED'}
+          </span>
+        </div>
+        <div class="strip-grid">
+          <div class="strip-cell">
+            <div class="strip-label">Period of Payment</div>
+            <div class="strip-value">${escapeReceiptHtml(details.towardsDisplay || 'Monthly Hostel Fee')}</div>
+          </div>
+          <div class="strip-cell">
+            <div class="strip-label">Payment Mode &amp; Ref</div>
+            <div class="strip-value">${escapeReceiptHtml(details.paymentModeText)}${record.transactionRef ? ` · Ref: ${escapeReceiptHtml(record.transactionRef)}` : ''}</div>
+          </div>
+          <div class="strip-cell">
+            <div class="strip-label">Course / Roll No.</div>
+            <div class="strip-value">${escapeReceiptHtml(details.courseRollText || 'Hostel Resident')}</div>
+          </div>
+          <div class="strip-cell">
+            <div class="strip-label">Remaining Balance</div>
+            <div class="strip-value" style="color:${details.balanceColor};">${escapeReceiptHtml(details.balanceText)}</div>
+          </div>
+          ${
+            details.advanceOnFileText
+              ? `<div class="strip-cell strip-wide">
+                  <div class="strip-label">Advance / Deposit on File</div>
+                  <div class="strip-value">${escapeReceiptHtml(details.advanceOnFileText)}</div>
+                </div>`
+              : ''
+          }
+        </div>
+        ${coveredChipsHtml}
+      </div>`
+      : '';
 
     win.document.write(`
-      <html><head><title>Print Receipt</title>
+      <html><head><title>Print Receipt - ${escapeReceiptHtml(record.receiptNo || 'VMR')}</title>
       <style>
         * { box-sizing: border-box; }
-        body { margin: 0; padding: 0; font-family: 'Arial', sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; background: #fff; }
-        .receipt-container { position: relative; width: 100%; max-width: 800px; margin: 0 auto; user-select: none; -webkit-user-select: none; pointer-events: none; container-type: inline-size; }
+        body { margin: 0; padding: 12px; font-family: 'Arial', sans-serif; display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 100vh; background: #fff; }
+        .print-sheet { width: 100%; max-width: 800px; margin: 0 auto; }
+        .receipt-container { position: relative; width: 100%; user-select: none; -webkit-user-select: none; pointer-events: none; container-type: inline-size; }
         .receipt-container img.bg { width: 100%; height: auto; display: block; }
-        .overlay-text { position: absolute; color: #00257a; font-weight: bold; font-family: 'Bodoni MT', serif; opacity: 0.75; filter: blur(0.5px); mix-blend-mode: multiply; }
+        .overlay-text { position: absolute; color: #00257a; font-weight: bold; font-family: 'Bodoni MT', serif; opacity: 0.78; filter: blur(0.35px); mix-blend-mode: multiply; }
         .sno { top: ${coords.sno.top}%; left: ${coords.sno.left}%; font-size: ${coords.sno.size}cqw; color: #e51e25; }
         .date { top: ${coords.date.top}%; left: ${coords.date.left}%; font-size: ${coords.date.size}cqw; }
         .name { top: ${coords.name.top}%; left: ${coords.name.left}%; font-size: ${coords.name.size}cqw; color: #000; }
-        .address { top: ${coords.address.top}%; left: ${coords.address.left}%; font-size: ${coords.address.size}cqw; color: #000; }
+        .address { top: ${coords.address.top}%; left: ${coords.address.left}%; font-size: ${coords.address.size}cqw; color: #000; width: 84%; line-height: 1.72; }
         .candCell { top: ${coords.candCell.top}%; left: ${coords.candCell.left}%; font-size: ${coords.candCell.size}cqw; color: #000; }
         .parCell { top: ${coords.parCell.top}%; left: ${coords.parCell.left}%; font-size: ${coords.parCell.size}cqw; color: #000; }
         .advRs { top: ${coords.advRs.top}%; left: ${coords.advRs.left}%; font-size: ${coords.advRs.size}cqw; color: #000; }
-        .advTowards { top: ${coords.advTowards.top}%; left: ${coords.advTowards.left}%; font-size: ${coords.advTowards.size}cqw; color: #000; }
+        .advTowards { top: ${coords.advTowards.top}%; left: ${coords.advTowards.left}%; font-size: ${coords.advTowards.size}cqw; color: #000; width: 45%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .fees-rs { top: ${coords.feesRs.top}%; left: ${coords.feesRs.left}%; font-size: ${coords.feesRs.size}cqw; color: #000; }
-        .fees-towards { top: ${coords.feesTowards.top}%; left: ${coords.feesTowards.left}%; font-size: ${coords.feesTowards.size}cqw; color: #000; }
+        .fees-towards { top: ${coords.feesTowards.top}%; left: ${coords.feesTowards.left}%; font-size: ${dynamicTowardsSize}cqw; color: #000; width: 45.5%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .check-cash { top: ${coords.checkCash.top}%; left: ${coords.checkCash.left}%; font-size: ${coords.checkCash.size}cqw; }
         .check-upi { top: ${coords.checkUpi.top}%; left: ${coords.checkUpi.left}%; font-size: ${coords.checkUpi.size}cqw; }
         .check-transfer { top: ${coords.checkTransfer.top}%; left: ${coords.checkTransfer.left}%; font-size: ${coords.checkTransfer.size}cqw; }
+        .mode-note { top: 74.8%; left: 38.0%; font-size: 1.35cqw; font-family: Arial, sans-serif; color: #00257a; opacity: 0.9; filter: none; }
+        .adv-note { top: 74.8%; left: 23.3%; font-size: 1.35cqw; font-family: Arial, sans-serif; color: #047857; opacity: 0.9; filter: none; }
         .amount-box { top: ${coords.amountBox.top}%; left: ${coords.amountBox.left}%; font-size: ${coords.amountBox.size}cqw; color: #000; width: 16%; text-align: center; }
-        .room-no { top: ${coords.room.top}%; left: ${coords.room.left}%; font-size: ${coords.room.size}cqw; color: #000; }
+        .room-no { top: ${coords.room.top}%; left: ${coords.room.left}%; font-size: ${dynamicRoomSize}cqw; color: #000; }
         .paidStamp { position: absolute; top: ${coords.paidStamp.top}%; left: ${coords.paidStamp.left}%; font-size: ${coords.paidStamp.size}cqw; color: rgba(220, 20, 60, 0.7); border: 0.4cqw solid rgba(220, 20, 60, 0.7); border-radius: 0.5cqw; font-family: 'Arial Black', sans-serif; font-weight: 900; text-transform: uppercase; transform: rotate(-15deg); padding: 0.5cqw 1.5cqw; letter-spacing: 0.2cqw; filter: blur(0.6px); mix-blend-mode: multiply; }
+        .invoice-strip { margin-top: 8px; border: 2px solid #0095da; border-radius: 6px; background: #f8fbff; padding: 10px 14px; font-family: Arial, sans-serif; color: #0f172a; }
+        .strip-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #bae6fd; padding-bottom: 6px; margin-bottom: 8px; font-size: 11px; font-weight: 800; color: #0055a5; letter-spacing: 0.5px; }
+        .strip-badge { font-size: 10px; font-weight: 800; padding: 2px 8px; border: 1px solid; border-radius: 12px; background: #fff; }
+        .strip-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; font-size: 11.5px; }
+        .strip-wide { grid-column: 1 / -1; }
+        .strip-label { font-size: 10px; text-transform: uppercase; color: #475569; font-weight: 700; letter-spacing: 0.3px; }
+        .strip-value { font-weight: 700; color: #0f172a; margin-top: 1px; }
+        .strip-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding-top: 7px; border-top: 1px dashed #bae6fd; }
+        .chip { font-size: 10.5px; background: #e0f2fe; color: #075985; padding: 3px 8px; border-radius: 4px; border: 1px solid #bae6fd; }
         @media print {
-          /* Add any print specific scaling if necessary */
+          body { padding: 0; min-height: auto; }
+          .invoice-strip { break-inside: avoid; }
         }
       </style></head><body>
-      <div class="receipt-container">
-        <img class="bg" src="${window.location.origin}/receipt-template.jpg" onload="window.print()" />
-        <div class="overlay-text sno">${record.receiptNo || '-----'}</div>
-        <div class="overlay-text date">${formattedDate}</div>
-        <div class="overlay-text name">${record.name}</div>
-        <div class="overlay-text address">${record.address ? record.address.split(',').pop()?.trim() : ''}</div>
-        <div class="overlay-text candCell">${record.phone || ''}</div>
-        <div class="overlay-text parCell">${record.parentPhone || ''}</div>
-        <div class="overlay-text advRs"></div>
-        <div class="overlay-text advTowards"></div>
-        <div class="overlay-text fees-rs">${record.amount}</div>
-        <div class="overlay-text fees-towards">${record.monthLabel}</div>
-        ${record.method === 'Cash' ? '<div class="overlay-text check-cash">✔</div>' : ''}
-        ${record.method === 'UPI' ? '<div class="overlay-text check-upi">✔</div>' : ''}
-        ${record.method === 'Transfer' ? '<div class="overlay-text check-transfer">✔</div>' : ''}
-        <div class="overlay-text amount-box">${record.amount}</div>
-        <div class="overlay-text room-no">${record.room}</div>
-        <div class="paidStamp">PAID</div>
+      <div class="print-sheet">
+        <div class="receipt-container">
+          <img class="bg" src="${window.location.origin}/receipt-template.jpg" onload="window.print()" />
+          <div class="overlay-text sno">${escapeReceiptHtml(record.receiptNo || '-----')}</div>
+          <div class="overlay-text date">${escapeReceiptHtml(formattedDate)}</div>
+          <div class="overlay-text name">${escapeReceiptHtml(record.name)}</div>
+          <div class="overlay-text address">${escapeReceiptHtml(details.addressDisplay)}</div>
+          <div class="overlay-text candCell">${escapeReceiptHtml(record.phone || '')}</div>
+          <div class="overlay-text parCell">${escapeReceiptHtml(record.parentPhone || '')}</div>
+          <div class="overlay-text advRs">${escapeReceiptHtml(details.advRsDisplay)}</div>
+          <div class="overlay-text advTowards">${escapeReceiptHtml(details.advTowardsDisplay)}</div>
+          <div class="overlay-text fees-rs">${escapeReceiptHtml(record.amount)}</div>
+          <div class="overlay-text fees-towards">${escapeReceiptHtml(details.towardsDisplay)}</div>
+          ${details.isCash ? '<div class="overlay-text check-cash">✔</div>' : ''}
+          ${details.isUpi ? '<div class="overlay-text check-upi">✔</div>' : ''}
+          ${details.isTransfer ? '<div class="overlay-text check-transfer">✔</div>' : ''}
+          ${details.upiNote ? `<div class="overlay-text mode-note">${escapeReceiptHtml(details.upiNote)}</div>` : ''}
+          ${details.isAdvanceMethod ? '<div class="overlay-text adv-note">✔ Adjusted from Security Advance</div>' : ''}
+          <div class="overlay-text amount-box">${escapeReceiptHtml(record.amount)}</div>
+          <div class="overlay-text room-no">${escapeReceiptHtml(details.roomDisplay)}</div>
+          <div class="paidStamp">PAID</div>
+        </div>
+        ${detailsStripHtml}
       </div></body></html>
     `);
     win.document.close();
@@ -409,28 +593,24 @@ export function PrintReceiptModal({ record, onClose }: { record: any; onClose: (
             </div>
           )}
 
-          <div style={{ width: '100%', maxWidth: '800px', display: 'flex', flexDirection: 'column', gap: '1rem', userSelect: 'none', WebkitUserSelect: 'none', pointerEvents: 'none' }} onClick={e => e.stopPropagation()}>
+          <div style={{ width: '100%', maxWidth: '800px', display: 'flex', flexDirection: 'column', gap: '0.75rem', userSelect: 'none', WebkitUserSelect: 'none', pointerEvents: 'none' }} onClick={e => e.stopPropagation()}>
             <div style={{ position: 'relative', width: '100%', margin: '0 auto', overflow: 'hidden', fontFamily: '"Bodoni MT", serif', containerType: 'inline-size' }}>
               <img src="/receipt-template.jpg" alt="Receipt Background" style={{ width: '100%', display: 'block' }} />
 
-              <div style={{ position: 'absolute', inset: 0, opacity: 0.75, filter: 'blur(0.5px)', mixBlendMode: 'multiply' }}>
+              <div style={{ position: 'absolute', inset: 0, opacity: 0.78, filter: 'blur(0.35px)', mixBlendMode: 'multiply' }}>
                 <div style={{ position: 'absolute', top: `${coords.sno.top}%`, left: `${coords.sno.left}%`, color: '#e51e25', fontWeight: 'bold', fontSize: `${coords.sno.size}cqw`, ...(activeField === 'sno' && alignMode ? {boxShadow: '0 0 0 4px yellow'} : {}) }}>
                   {record.receiptNo || '-----'}
                 </div>
                 <div style={{ position: 'absolute', top: `${coords.date.top}%`, left: `${coords.date.left}%`, color: '#00257a', fontWeight: 'bold', fontSize: `${coords.date.size}cqw`, ...(activeField === 'date' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
-                  {(() => {
-                    const dStr = record.paymentDate || new Date().toISOString().split('T')[0];
-                    const [y, m, d] = dStr.split('-');
-                    return `${d}/${m}/${y}`;
-                  })()}
+                  {formattedDate}
                 </div>
                 
                 <div style={{ position: 'absolute', top: `${coords.name.top}%`, left: `${coords.name.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.name.size}cqw`, ...(activeField === 'name' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
                   {record.name}
                 </div>
 
-                <div style={{ position: 'absolute', top: `${coords.address.top}%`, left: `${coords.address.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.address.size}cqw`, ...(activeField === 'address' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
-                  {(record.address ? record.address.split(',').pop()?.trim() : '') || (alignMode ? '[Address Placeholder]' : '')}
+                <div style={{ position: 'absolute', top: `${coords.address.top}%`, left: `${coords.address.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.address.size}cqw`, width: '84%', lineHeight: 1.72, ...(activeField === 'address' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
+                  {details.addressDisplay || (alignMode ? '[Address Placeholder]' : '')}
                 </div>
                 <div style={{ position: 'absolute', top: `${coords.candCell.top}%`, left: `${coords.candCell.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.candCell.size}cqw`, ...(activeField === 'candCell' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
                   {record.phone || (alignMode ? '[Candidate Cell]' : '')}
@@ -439,25 +619,43 @@ export function PrintReceiptModal({ record, onClose }: { record: any; onClose: (
                   {record.parentPhone || (alignMode ? '[Parents Cell]' : '')}
                 </div>
                 
-                {alignMode && <div style={{ position: 'absolute', top: `${coords.advRs.top}%`, left: `${coords.advRs.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.advRs.size}cqw`, background: activeField === 'advRs' ? 'rgba(255,255,0,0.5)' : 'transparent' }}>[Adv Rs]</div>}
-                {alignMode && <div style={{ position: 'absolute', top: `${coords.advTowards.top}%`, left: `${coords.advTowards.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.advTowards.size}cqw`, background: activeField === 'advTowards' ? 'rgba(255,255,0,0.5)' : 'transparent' }}>[Adv Towards]</div>}
+                {(details.advRsDisplay || alignMode) && (
+                  <div style={{ position: 'absolute', top: `${coords.advRs.top}%`, left: `${coords.advRs.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.advRs.size}cqw`, ...(activeField === 'advRs' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
+                    {details.advRsDisplay || '[Adv Rs]'}
+                  </div>
+                )}
+                {(details.advTowardsDisplay || alignMode) && (
+                  <div style={{ position: 'absolute', top: `${coords.advTowards.top}%`, left: `${coords.advTowards.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.advTowards.size}cqw`, width: '45%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', ...(activeField === 'advTowards' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
+                    {details.advTowardsDisplay || '[Adv Towards]'}
+                  </div>
+                )}
 
                 <div style={{ position: 'absolute', top: `${coords.feesRs.top}%`, left: `${coords.feesRs.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.feesRs.size}cqw`, ...(activeField === 'feesRs' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
                   {record.amount}
                 </div>
-                <div style={{ position: 'absolute', top: `${coords.feesTowards.top}%`, left: `${coords.feesTowards.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.feesTowards.size}cqw`, ...(activeField === 'feesTowards' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
-                  {record.monthLabel}
+                <div style={{ position: 'absolute', top: `${coords.feesTowards.top}%`, left: `${coords.feesTowards.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${dynamicTowardsSize}cqw`, width: '45.5%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', ...(activeField === 'feesTowards' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
+                  {details.towardsDisplay}
                 </div>
 
-                {(record.method === 'Cash' || alignMode) && <div style={{ position: 'absolute', top: `${coords.checkCash.top}%`, left: `${coords.checkCash.left}%`, color: '#00257a', fontWeight: '900', fontSize: `${coords.checkCash.size}cqw`, ...(activeField === 'checkCash' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>✔</div>}
-                {(record.method === 'UPI' || alignMode) && <div style={{ position: 'absolute', top: `${coords.checkUpi.top}%`, left: `${coords.checkUpi.left}%`, color: '#00257a', fontWeight: '900', fontSize: `${coords.checkUpi.size}cqw`, ...(activeField === 'checkUpi' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>✔</div>}
-                {(record.method === 'Transfer' || alignMode) && <div style={{ position: 'absolute', top: `${coords.checkTransfer.top}%`, left: `${coords.checkTransfer.left}%`, color: '#00257a', fontWeight: '900', fontSize: `${coords.checkTransfer.size}cqw`, ...(activeField === 'checkTransfer' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>✔</div>}
+                {(details.isCash || alignMode) && <div style={{ position: 'absolute', top: `${coords.checkCash.top}%`, left: `${coords.checkCash.left}%`, color: '#00257a', fontWeight: '900', fontSize: `${coords.checkCash.size}cqw`, ...(activeField === 'checkCash' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>✔</div>}
+                {(details.isUpi || alignMode) && <div style={{ position: 'absolute', top: `${coords.checkUpi.top}%`, left: `${coords.checkUpi.left}%`, color: '#00257a', fontWeight: '900', fontSize: `${coords.checkUpi.size}cqw`, ...(activeField === 'checkUpi' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>✔</div>}
+                {(details.isTransfer || alignMode) && <div style={{ position: 'absolute', top: `${coords.checkTransfer.top}%`, left: `${coords.checkTransfer.left}%`, color: '#00257a', fontWeight: '900', fontSize: `${coords.checkTransfer.size}cqw`, ...(activeField === 'checkTransfer' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>✔</div>}
+                {details.upiNote && (
+                  <div style={{ position: 'absolute', top: '74.8%', left: '38.0%', color: '#00257a', fontFamily: 'Arial, sans-serif', fontWeight: 700, fontSize: '1.35cqw', filter: 'none' }}>
+                    {details.upiNote}
+                  </div>
+                )}
+                {details.isAdvanceMethod && (
+                  <div style={{ position: 'absolute', top: '74.8%', left: '23.3%', color: '#047857', fontFamily: 'Arial, sans-serif', fontWeight: 700, fontSize: '1.35cqw', filter: 'none' }}>
+                    ✔ Adjusted from Security Advance
+                  </div>
+                )}
     
                 <div style={{ position: 'absolute', top: `${coords.amountBox.top}%`, left: `${coords.amountBox.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.amountBox.size}cqw`, width: '16%', textAlign: 'center', ...(activeField === 'amountBox' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
                   {record.amount}
                 </div>
-                <div style={{ position: 'absolute', top: `${coords.room.top}%`, left: `${coords.room.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${coords.room.size}cqw`, ...(activeField === 'room' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
-                  {record.room}
+                <div style={{ position: 'absolute', top: `${coords.room.top}%`, left: `${coords.room.left}%`, color: '#000', fontWeight: 'bold', fontSize: `${dynamicRoomSize}cqw`, ...(activeField === 'room' && alignMode ? {background: 'rgba(255,255,0,0.5)'} : {}) }}>
+                  {details.roomDisplay}
                 </div>
 
                 <div style={{ position: 'absolute', top: `${coords.paidStamp.top}%`, left: `${coords.paidStamp.left}%`, color: 'rgba(220, 20, 60, 0.7)', border: '0.4cqw solid rgba(220, 20, 60, 0.7)', borderRadius: '0.5cqw', fontFamily: '"Arial Black", sans-serif', fontWeight: 900, textTransform: 'uppercase', transform: 'rotate(-15deg)', padding: '0.5cqw 1.5cqw', letterSpacing: '0.2cqw', filter: 'blur(0.6px)', mixBlendMode: 'multiply', fontSize: `${coords.paidStamp.size}cqw`, ...(activeField === 'paidStamp' && alignMode ? {boxShadow: '0 0 0 4px yellow'} : {}) }}>
@@ -465,6 +663,68 @@ export function PrintReceiptModal({ record, onClose }: { record: any; onClose: (
                 </div>
               </div>
             </div>
+
+            {showDetailsStrip && (
+              <div style={{ border: '2px solid #0095da', borderRadius: 6, background: '#f8fbff', padding: '10px 14px', fontFamily: 'Arial, sans-serif', color: '#0f172a' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #bae6fd', paddingBottom: 6, marginBottom: 8, fontSize: '0.72rem', fontWeight: 800, color: '#0055a5', letterSpacing: '0.4px' }}>
+                  <span>BILLING PERIOD &amp; INVOICE SUMMARY</span>
+                  <span style={{
+                    fontSize: '0.68rem',
+                    fontWeight: 800,
+                    padding: '2px 8px',
+                    borderRadius: 12,
+                    background: '#fff',
+                    border: `1px solid ${details.balanceColor}`,
+                    color: details.balanceColor
+                  }}>
+                    {details.remainingBalance !== null && details.remainingBalance > 0
+                      ? `BALANCE DUE: ₹${details.remainingBalance.toLocaleString('en-IN')}`
+                      : 'PAID · VERIFIED'}
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px 16px', fontSize: '0.78rem' }}>
+                  <div>
+                    <div style={{ fontSize: '0.66rem', textTransform: 'uppercase', color: '#475569', fontWeight: 700 }}>Period of Payment</div>
+                    <div style={{ fontWeight: 700, marginTop: 1 }}>{details.towardsDisplay || 'Monthly Hostel Fee'}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '0.66rem', textTransform: 'uppercase', color: '#475569', fontWeight: 700 }}>Payment Mode &amp; Ref</div>
+                    <div style={{ fontWeight: 700, marginTop: 1 }}>
+                      {details.paymentModeText}
+                      {record.transactionRef ? ` · Ref: ${record.transactionRef}` : ''}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '0.66rem', textTransform: 'uppercase', color: '#475569', fontWeight: 700 }}>Course / Roll No.</div>
+                    <div style={{ fontWeight: 700, marginTop: 1 }}>
+                      {details.courseRollText || 'Hostel Resident'}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '0.66rem', textTransform: 'uppercase', color: '#475569', fontWeight: 700 }}>Remaining Balance</div>
+                    <div style={{ fontWeight: 700, marginTop: 1, color: details.balanceColor }}>
+                      {details.balanceText}
+                    </div>
+                  </div>
+                  {details.advanceOnFileText && (
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <div style={{ fontSize: '0.66rem', textTransform: 'uppercase', color: '#475569', fontWeight: 700 }}>Advance / Deposit on File</div>
+                      <div style={{ fontWeight: 700, marginTop: 1 }}>{details.advanceOnFileText}</div>
+                    </div>
+                  )}
+                </div>
+                {details.coveredMonths.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8, paddingTop: 7, borderTop: '1px dashed #bae6fd' }}>
+                    {details.coveredMonths.map((m: any, idx: number) => (
+                      <span key={`${m.month}-${idx}`} style={{ fontSize: '0.7rem', background: '#e0f2fe', color: '#075985', padding: '3px 8px', borderRadius: 4, border: '1px solid #bae6fd' }}>
+                        {m.monthLabel} ({m.cycleLabel}): <strong>₹{Number(m.amountApplied || 0).toLocaleString('en-IN')}</strong>
+                        {m.isPartial ? ' [Partial]' : ''}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             
             {alignMode && (
               <div style={{ background: '#111', color: '#fff', padding: '16px', borderRadius: '8px', width: '100%', fontSize: '0.85rem' }}>
@@ -478,13 +738,30 @@ export function PrintReceiptModal({ record, onClose }: { record: any; onClose: (
         </div>
 
         {/* Dark Modal Footer */}
-        <div style={{ padding: '16px 24px', background: '#111', borderTop: '1px solid rgba(255,255,255,0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <button 
-            onClick={() => setAlignMode(!alignMode)}
-            style={{ background: 'transparent', color: '#a3a3a3', border: '1px solid rgba(255,255,255,0.1)', padding: '8px 16px', borderRadius: '8px', cursor: 'pointer', fontSize: '0.85rem' }}
-          >
-            {alignMode ? 'Disable Alignment Mode' : 'Tune Alignment'}
-          </button>
+        <div style={{ padding: '16px 24px', background: '#111', borderTop: '1px solid rgba(255,255,255,0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button 
+              onClick={() => setAlignMode(!alignMode)}
+              style={{ background: 'transparent', color: '#a3a3a3', border: '1px solid rgba(255,255,255,0.1)', padding: '8px 14px', borderRadius: '8px', cursor: 'pointer', fontSize: '0.82rem' }}
+            >
+              {alignMode ? 'Disable Alignment Mode' : 'Tune Alignment'}
+            </button>
+            <button
+              onClick={() => setShowDetailsStrip(!showDetailsStrip)}
+              style={{
+                background: showDetailsStrip ? 'rgba(56,189,248,0.12)' : 'transparent',
+                color: showDetailsStrip ? '#38bdf8' : '#a3a3a3',
+                border: `1px solid ${showDetailsStrip ? 'rgba(56,189,248,0.35)' : 'rgba(255,255,255,0.1)'}`,
+                padding: '8px 14px',
+                borderRadius: '8px',
+                cursor: 'pointer',
+                fontSize: '0.82rem',
+                fontWeight: 600
+              }}
+            >
+              {showDetailsStrip ? '✓ Period & Details Strip' : '+ Period & Details Strip'}
+            </button>
+          </div>
           
           <div style={{ display: 'flex', gap: '12px' }}>
             <button 

@@ -123,12 +123,20 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
 
   // Fee Effective Schedule States
   const [showEffectiveModal, setShowEffectiveModal] = useState(false);
-  const [pendingEffectiveMonth, setPendingEffectiveMonth] = useState(settings?.feeEffectiveMonth || '2026-11');
+  const [pendingEffectiveMonth, setPendingEffectiveMonth] = useState(settings?.feeEffectiveMonth || '2026-05');
+  const [pendingPriorFee, setPendingPriorFee] = useState<number>(
+    settings?.previousMonthlyFee !== undefined && settings?.previousMonthlyFee !== null
+      ? Number(settings.previousMonthlyFee)
+      : 5500
+  );
 
   useEffect(() => {
     setForm(settings);
     if (settings?.feeEffectiveMonth) {
       setPendingEffectiveMonth(settings.feeEffectiveMonth);
+    }
+    if (settings?.previousMonthlyFee !== undefined && settings?.previousMonthlyFee !== null) {
+      setPendingPriorFee(Number(settings.previousMonthlyFee));
     }
   }, [settings]);
 
@@ -146,8 +154,15 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
   const handleInitiateSave = () => {
     const originalFee = Number(settings?.monthlyFee || 0);
     const newFee = Number(form.monthlyFee || 0);
-    // If the monthly fee amount was modified, prompt for the effective starting month
+    // If the monthly fee amount was modified, prompt for the effective starting month and prior fee
     if (originalFee > 0 && newFee > 0 && originalFee !== newFee) {
+      const savedPrior = settings?.previousMonthlyFee !== undefined && settings?.previousMonthlyFee !== null
+        ? Number(settings.previousMonthlyFee)
+        : 5500;
+      const editedPrior = form.previousMonthlyFee !== undefined && form.previousMonthlyFee !== null
+        ? Number(form.previousMonthlyFee)
+        : savedPrior;
+      setPendingPriorFee(editedPrior !== savedPrior ? editedPrior : originalFee);
       setShowEffectiveModal(true);
     } else {
       executeSave(form);
@@ -156,8 +171,9 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
 
   const handleConfirmEffectiveFee = async () => {
     setShowEffectiveModal(false);
-    const originalFee = Number(settings?.monthlyFee || 0);
-    const priorFee = originalFee > 0 ? originalFee : (Number(form.previousMonthlyFee) || 6000);
+    const priorFee = !isNaN(Number(pendingPriorFee)) && Number(pendingPriorFee) >= 0
+      ? Number(pendingPriorFee)
+      : (Number(settings?.previousMonthlyFee) || 5500);
     const updated = {
       ...form,
       previousMonthlyFee: priorFee,
@@ -167,7 +183,7 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
     await executeSave(updated);
   };
 
-  const effectiveLabel = MONTHS.find(m => m.value === (form.feeEffectiveMonth || pendingEffectiveMonth))?.label || (form.feeEffectiveMonth || 'November 2026');
+  const effectiveLabel = MONTHS.find(m => m.value === (form.feeEffectiveMonth || pendingEffectiveMonth))?.label || (form.feeEffectiveMonth || 'May 2026');
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
@@ -197,9 +213,9 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
             <input
               className="custom-input"
               type="number"
-              value={form.previousMonthlyFee ?? 6000}
+              value={form.previousMonthlyFee ?? 5500}
               onChange={e => f('previousMonthlyFee', Number(e.target.value))}
-              placeholder="6000"
+              placeholder="5500"
             />
           </SettingField>
         </div>
@@ -210,8 +226,8 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
             <Info size={15} /> Effective-Date Fee Policy Active
           </div>
           <div>
-            Billing cycles prior to <strong>{effectiveLabel}</strong> are locked at <strong>₹{Number(form.previousMonthlyFee ?? 6000).toLocaleString('en-IN')}/mo</strong>. Cycles starting from <strong>{effectiveLabel}</strong> onwards use <strong>₹{Number(form.monthlyFee || 6999).toLocaleString('en-IN')}/mo</strong>.
-            For residents with dues spanning both periods, total outstanding dues are accurately compounded (e.g. ₹{Number(form.previousMonthlyFee ?? 6000).toLocaleString('en-IN')} + ₹{Number(form.monthlyFee || 6999).toLocaleString('en-IN')} = ₹{(Number(form.previousMonthlyFee ?? 6000) + Number(form.monthlyFee || 6999)).toLocaleString('en-IN')}) across all dashboards and invoices.
+            Billing cycles prior to <strong>{effectiveLabel}</strong> are locked at <strong>₹{Number(form.previousMonthlyFee ?? 5500).toLocaleString('en-IN')}/mo</strong>. Cycles starting from <strong>{effectiveLabel}</strong> onwards use <strong>₹{Number(form.monthlyFee || 6000).toLocaleString('en-IN')}/mo</strong>.
+            For residents with dues spanning both periods, total outstanding dues are accurately compounded (e.g. ₹{Number(form.previousMonthlyFee ?? 5500).toLocaleString('en-IN')} + ₹{Number(form.monthlyFee || 6000).toLocaleString('en-IN')} = ₹{(Number(form.previousMonthlyFee ?? 5500) + Number(form.monthlyFee || 6000)).toLocaleString('en-IN')}) across all dashboards and invoices.
           </div>
         </div>
 
@@ -285,12 +301,26 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
               </select>
             </div>
 
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: 6, display: 'block' }}>
+                Prior historical fee before this month (₹)
+              </label>
+              <input
+                className="custom-input"
+                type="number"
+                value={pendingPriorFee}
+                onChange={e => setPendingPriorFee(Number(e.target.value))}
+                placeholder="5500"
+                style={{ fontSize: '0.95rem', padding: '10px 12px' }}
+              />
+            </div>
+
             {/* Breakdown of Historical Rules */}
             <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-dim)', borderRadius: 10, padding: '0.85rem 1rem', fontSize: '0.82rem', lineHeight: 1.6 }}>
               <div style={{ fontWeight: 700, marginBottom: 6, color: '#fff' }}>How Dues & Arrears Will Be Calculated:</div>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 6 }}>
                 <span style={{ color: 'var(--warning)', fontWeight: 700 }}>• Previous Months:</span>
-                <span>Cycles before <strong>{MONTHS.find(m => m.value === pendingEffectiveMonth)?.label || pendingEffectiveMonth}</strong> remain at <strong>₹{(settings?.monthlyFee || 6000).toLocaleString('en-IN')}</strong>.</span>
+                <span>Cycles before <strong>{MONTHS.find(m => m.value === pendingEffectiveMonth)?.label || pendingEffectiveMonth}</strong> remain at <strong>₹{(Number(pendingPriorFee) || 0).toLocaleString('en-IN')}</strong>.</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 6 }}>
                 <span style={{ color: 'var(--success)', fontWeight: 700 }}>• Effective From:</span>
@@ -298,7 +328,7 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
               </div>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                 <span style={{ color: 'var(--primary)', fontWeight: 700 }}>• 2-Month Due Example:</span>
-                <span>A student with 1 old month + 1 new month overdue will show exactly <strong>₹{(settings?.monthlyFee || 6000).toLocaleString('en-IN')} + ₹{Number(form.monthlyFee).toLocaleString('en-IN')} = ₹{((settings?.monthlyFee || 6000) + Number(form.monthlyFee)).toLocaleString('en-IN')}</strong> due.</span>
+                <span>A student with 1 old month + 1 new month overdue will show exactly <strong>₹{(Number(pendingPriorFee) || 0).toLocaleString('en-IN')} + ₹{Number(form.monthlyFee).toLocaleString('en-IN')} = ₹{((Number(pendingPriorFee) || 0) + Number(form.monthlyFee)).toLocaleString('en-IN')}</strong> due.</span>
               </div>
             </div>
 

@@ -1,9 +1,12 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Calendar, IndianRupee, BedDouble, Layers3, Search, Plus, Printer, Banknote, Smartphone, CheckCircle2, Phone, GraduationCap, User, XCircle, Home, UserX, ArrowRightLeft, ChevronDown, ChevronRight, Check, ArrowRight, X, Clock } from 'lucide-react';
+import { Calendar, IndianRupee, BedDouble, Layers3, Search, Plus, Printer, Banknote, Smartphone, CheckCircle2, XCircle, Home, UserX, ArrowRightLeft, ChevronDown, ChevronRight, Check, ArrowRight, X, Clock } from 'lucide-react';
 import Modal from '../components/Modal';
 import EditBuildingModal from '../components/EditBuildingModal';
+import ParentReminderModal from '../components/ParentReminderModal';
+import VacateSettlementModal from '../components/VacateSettlementModal';
 import { useToast } from '../components/ToastContext';
 import { PrintReceiptModal } from './Fees';
+import { StudentDetailCard, AdmissionForm, DocumentPreviewModal } from './Students';
 
 import { useSettings } from '../components/SettingsContext';
 import { useBuilding } from '../components/BuildingContext';
@@ -271,7 +274,7 @@ function PremiumRoomCard({ room, onAllocate, onPay, onPrint, onStudentClick, onU
                   
                   {isOccupied ? (
                     <div 
-                      onClick={(e) => { e.stopPropagation(); onStudentClick(bed); }}
+                      onClick={(e) => { e.stopPropagation(); onStudentClick({ ...bed, roomId: room.id }); }}
                       style={{ 
                         fontWeight: 700, 
                         fontSize: '0.82rem', 
@@ -408,7 +411,7 @@ function PremiumRoomCard({ room, onAllocate, onPay, onPrint, onStudentClick, onU
               onAllocate={() => onAllocate(bed)}
               onPay={() => onPay(bed)}
               onPrint={() => onPrint({ ...bed, roomId: room.id })}
-              onStudentClick={() => onStudentClick(bed)}
+              onStudentClick={() => onStudentClick({ ...bed, roomId: room.id })}
               onUnpay={() => onUnpay(bed)}
               onDeallocate={() => onDeallocate(bed)}
               onTransfer={onTransfer}
@@ -987,9 +990,10 @@ export default function Rooms() {
   const { showToast, confirmAction } = useToast();
   const { settings } = useSettings();
   const { selectedBuildingId, fetchBuildings: refreshContextBuildings } = useBuilding();
-  const monthlyFee = settings?.monthlyFee || 5500;
+  const monthlyFee = settings?.monthlyFee || 6000;
   const [buildings, setBuildings] = useState<any[]>([]);
   const [rooms, setRooms] = useState<any[]>([]);
+  const [studentsById, setStudentsById] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
   const [selectedMonth, setSelectedMonth] = useState(MONTHS[0].value);
   const [search, setSearch] = useState('');
@@ -997,7 +1001,12 @@ export default function Rooms() {
   const [allocatingBed, setAllocatingBed] = useState<any>(null);
   const [payingBed, setPayingBed] = useState<any>(null);
   const [viewingReceiptBed, setViewingReceiptBed] = useState<any>(null);
-  const [viewingStudent, setViewingStudent] = useState<any>(null);
+  const [viewingStudentId, setViewingStudentId] = useState<string | null>(null);
+  const [viewingBed, setViewingBed] = useState<any>(null);
+  const [editingStudent, setEditingStudent] = useState<any>(null);
+  const [reminderStudent, setReminderStudent] = useState<{ id: string; name: string } | null>(null);
+  const [vacatingStudent, setVacatingStudent] = useState<any>(null);
+  const [previewDocUrl, setPreviewDocUrl] = useState<string | null>(null);
   const [transferringSourceBed, setTransferringSourceBed] = useState<any>(null);
   const [showEditLayoutModal, setShowEditLayoutModal] = useState<boolean>(false);
   
@@ -1023,13 +1032,68 @@ export default function Rooms() {
   const fetchRooms = useCallback(async (bId: string, month: string, isSilent = false) => {
     if (!isSilent) setLoading(true);
     try {
-      const res = await fetch(`/api/rooms/${bId}?month=${month}`);
-      if (res.ok) {
-        const data = await res.json();
+      const [roomsRes, studentsRes] = await Promise.all([
+        fetch(`/api/rooms/${bId}?month=${month}`),
+        fetch(`/api/students?month=${month}&buildingId=${bId}`)
+      ]);
+      if (roomsRes.ok) {
+        const data = await roomsRes.json();
         setRooms(data);
+      }
+      if (studentsRes.ok) {
+        const studentsList = await studentsRes.json();
+        const nextMap: Record<string, any> = {};
+        if (Array.isArray(studentsList)) {
+          studentsList.forEach((s: any) => {
+            const sid = s.dbId || s.id;
+            if (sid) nextMap[sid] = s;
+          });
+        }
+        setStudentsById(nextMap);
       }
     } catch (e) { console.error(e); } finally { if (!isSilent) setLoading(false); }
   }, []);
+
+  const handleInspectStudent = async (bed: any) => {
+    const sid = bed?.studentObj?.dbId || bed?.studentDbId;
+    if (!sid) return;
+    setViewingBed(bed);
+    setViewingStudentId(sid);
+    if (!studentsById[sid]) {
+      try {
+        const res = await fetch(`/api/students?month=${selectedMonth}&buildingId=${selectedBuildingId}`);
+        if (res.ok) {
+          const list = await res.json();
+          if (Array.isArray(list)) {
+            const map: Record<string, any> = {};
+            list.forEach((s: any) => {
+              const key = s.dbId || s.id;
+              if (key) map[key] = s;
+            });
+            setStudentsById(prev => ({ ...prev, ...map }));
+          }
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  };
+
+  const inspectedStudent = useMemo(() => {
+    if (!viewingStudentId) return null;
+    if (studentsById[viewingStudentId]) return studentsById[viewingStudentId];
+    if (!viewingBed?.studentObj) return null;
+    const so = viewingBed.studentObj;
+    return {
+      ...so,
+      id: so.dbId || viewingStudentId,
+      dbId: so.dbId || viewingStudentId,
+      room: viewingBed.roomId || viewingBed.roomNumber || 'Assigned',
+      bedNumber: viewingBed.bedIndex,
+      status: 'Active',
+      fees: so.feeRecord ? [so.feeRecord] : []
+    };
+  }, [viewingStudentId, studentsById, viewingBed]);
 
   useEffect(() => { fetchBuildings(); }, []);
 
@@ -1069,7 +1133,7 @@ export default function Rooms() {
     }
   }, [rooms]);
 
-  const handleDeallocateBed = (bed: any) => {
+  const handleDeallocateBed = (bed: any, onAfterDeallocate?: () => void) => {
     const studentName = bed.student || 'resident';
     confirmAction({
       title: 'Deallocate Resident',
@@ -1086,6 +1150,7 @@ export default function Rooms() {
           if (res.ok) {
             const data = await res.json();
             showToast(data.message || `Deallocated ${studentName}!`, 'success');
+            if (onAfterDeallocate) onAfterDeallocate();
             handleRefresh();
           } else {
             const err = await res.json();
@@ -1421,7 +1486,7 @@ export default function Rooms() {
                           onAllocate={(bed) => setAllocatingBed(bed)}
                           onPay={(bed) => setPayingBed(bed)}
                           onPrint={(bed) => setViewingReceiptBed(bed)}
-                          onStudentClick={(bed) => setViewingStudent(bed)}
+                          onStudentClick={(bed) => handleInspectStudent(bed)}
                           onUnpay={(bed) => {
                             confirmAction({
                               title: 'Undo Payment',
@@ -1471,7 +1536,7 @@ export default function Rooms() {
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {mobileBedsRoom.beds.map((bed: any) => (
-                <BedRow key={bed.id} bed={bed} onAllocate={() => setAllocatingBed(bed)} onPay={() => setPayingBed(bed)} onPrint={() => setViewingReceiptBed({ ...bed, roomId: mobileBedsRoom.id })} onStudentClick={() => setViewingStudent(bed)} onUnpay={() => {
+                <BedRow key={bed.id} bed={bed} onAllocate={() => setAllocatingBed(bed)} onPay={() => setPayingBed(bed)} onPrint={() => setViewingReceiptBed({ ...bed, roomId: mobileBedsRoom.id })} onStudentClick={() => handleInspectStudent({ ...bed, roomId: mobileBedsRoom.id })} onUnpay={() => {
                   confirmAction({
                     title: 'Undo Payment',
                     message: `Are you sure you want to mark the fee for ${bed.student} as NOT PAID?`,
@@ -1514,9 +1579,21 @@ export default function Rooms() {
             name: viewingReceiptBed.student,
             course: viewingReceiptBed.studentObj?.course || '',
             branch: viewingReceiptBed.studentObj?.branch || '',
+            rollNumber: viewingReceiptBed.studentObj?.rollNumber || '',
+            phone: viewingReceiptBed.studentObj?.phone || '',
+            parentPhone: viewingReceiptBed.studentObj?.parentPhone || '',
+            address: viewingReceiptBed.studentObj?.address || '',
             room: viewingReceiptBed.roomId || (activeBuildingDisplayName + ' - ' + viewingReceiptBed.roomNumber),
             bedNumber: viewingReceiptBed.bedIndex,
-            monthLabel: MONTHS.find(m => m.value === selectedMonth)?.label,
+            receiptNo: viewingReceiptBed.studentObj?.feeRecord?.receiptNo || '',
+            monthLabel: viewingReceiptBed.studentObj?.feeRecord?.monthLabel || MONTHS.find(m => m.value === selectedMonth)?.label,
+            periodLabel: viewingReceiptBed.studentObj?.feeRecord?.periodLabel || viewingReceiptBed.studentObj?.feeRecord?.monthLabel || MONTHS.find(m => m.value === selectedMonth)?.label,
+            cycleRangeLabel: viewingReceiptBed.studentObj?.feeRecord?.cycleRangeLabel || viewingReceiptBed.studentObj?.cycleLabel || viewingReceiptBed.cycleLabel,
+            cycleLabel: viewingReceiptBed.studentObj?.feeRecord?.cycleLabel || viewingReceiptBed.studentObj?.cycleLabel || viewingReceiptBed.cycleLabel,
+            coveredMonths: viewingReceiptBed.studentObj?.feeRecord?.coveredMonths || [],
+            remainingBalance: viewingReceiptBed.studentObj?.totalPendingAmount ?? viewingReceiptBed.totalPendingAmount,
+            advanceCredit: viewingReceiptBed.studentObj?.advanceCredit ?? viewingReceiptBed.advanceCredit,
+            securityDeposit: viewingReceiptBed.studentObj?.securityDeposit ?? viewingReceiptBed.securityDeposit,
             amount: viewingReceiptBed.studentObj?.feeRecord?.amount || monthlyFee,
             paymentDate: viewingReceiptBed.studentObj?.feeRecord?.date?.split('T')[0] || new Date().toISOString().split('T')[0],
             method: viewingReceiptBed.studentObj?.feeRecord?.method || 'Cash',
@@ -1527,57 +1604,64 @@ export default function Rooms() {
         />
       )}
 
-      {viewingStudent && viewingStudent.studentObj && (
-        <Modal isOpen onClose={() => setViewingStudent(null)} title="Student Details">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-              <div style={{ width: 56, height: 56, borderRadius: 14, background: 'linear-gradient(135deg, var(--primary), var(--accent))', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.5rem', fontWeight: 800 }}>
-                {viewingStudent.student.charAt(0)}
-              </div>
-              <div>
-                <div style={{ fontWeight: 800, fontSize: '1.2rem', color: 'var(--text-main)' }}>{viewingStudent.student}</div>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Bed {viewingStudent.bedIndex}</div>
-              </div>
-            </div>
-            
-            <div className="responsive-grid-2" style={{ gap: '0.75rem' }}>
-              <div style={{ background: 'rgba(255,255,255,0.03)', padding: '12px 14px', borderRadius: 12, border: '1px solid var(--border-dim)' }}>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: 1, display: 'flex', alignItems: 'center', gap: '6px' }}><GraduationCap size={13} /> Course</div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem', marginTop: 4 }}>{viewingStudent.studentObj.course || '—'}</div>
-              </div>
-              <div style={{ background: 'rgba(255,255,255,0.03)', padding: '12px 14px', borderRadius: 12, border: '1px solid var(--border-dim)' }}>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: 1, display: 'flex', alignItems: 'center', gap: '6px' }}><Layers3 size={13} /> Branch</div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem', marginTop: 4 }}>{viewingStudent.studentObj.branch || '—'}</div>
-              </div>
-            </div>
-
-            <div className="responsive-grid-2" style={{ gap: '0.75rem' }}>
-              <div style={{ background: 'rgba(255,255,255,0.03)', padding: '12px 14px', borderRadius: 12, border: '1px solid var(--border-dim)' }}>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: 1, display: 'flex', alignItems: 'center', gap: '6px' }}><Phone size={13} /> Phone</div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem', marginTop: 4 }}>{viewingStudent.studentObj.phone || '—'}</div>
-              </div>
-              <div style={{ background: 'rgba(255,255,255,0.03)', padding: '12px 14px', borderRadius: 12, border: '1px solid var(--border-dim)' }}>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: 1, display: 'flex', alignItems: 'center', gap: '6px' }}><User size={13} /> Parent Name</div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem', marginTop: 4 }}>{viewingStudent.studentObj.parentName || '—'}</div>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
-              <button
-                className="secondary-btn"
-                style={{ flex: 1, justifyContent: 'center', padding: '12px', background: 'rgba(239,68,68,0.1)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.25)', fontWeight: 700, borderRadius: 10, cursor: 'pointer' }}
-                onClick={() => {
-                  handleDeallocateBed(viewingStudent);
-                  setViewingStudent(null);
-                }}
-              >
-                <UserX size={15} /> Deallocate Bed
-              </button>
-              <button className="primary-btn" style={{ flex: 1, justifyContent: 'center', padding: '12px' }} onClick={() => setViewingStudent(null)}>Close</button>
-            </div>
-          </div>
-        </Modal>
+      {inspectedStudent && (
+        <StudentDetailCard
+          key={inspectedStudent.dbId || inspectedStudent.id}
+          student={inspectedStudent}
+          selectedMonth={selectedMonth}
+          isMobile={isMobile}
+          onClose={() => {
+            setViewingStudentId(null);
+            setViewingBed(null);
+          }}
+          onRefresh={() => handleRefresh(true)}
+          onSendReminder={(s) => setReminderStudent({ id: s.dbId || s.id, name: s.name })}
+          onPreviewDoc={(url) => setPreviewDocUrl(url)}
+          onCheckout={(s) => {
+            setViewingStudentId(null);
+            setViewingBed(null);
+            setVacatingStudent(s);
+          }}
+          onEdit={(s) => setEditingStudent(s)}
+          onDeallocate={
+            viewingBed
+              ? () => handleDeallocateBed(viewingBed, () => {
+                  setViewingStudentId(null);
+                  setViewingBed(null);
+                })
+              : undefined
+          }
+        />
       )}
+
+      {editingStudent && (
+        <AdmissionForm
+          student={editingStudent}
+          isMobile={isMobile}
+          onClose={() => setEditingStudent(null)}
+          onSave={() => handleRefresh(true)}
+          onPreviewDoc={(url) => setPreviewDocUrl(url)}
+          onOpenRoomsPage={() => setEditingStudent(null)}
+        />
+      )}
+
+      {reminderStudent && (
+        <ParentReminderModal
+          studentId={reminderStudent.id}
+          studentName={reminderStudent.name}
+          onClose={() => setReminderStudent(null)}
+        />
+      )}
+
+      {vacatingStudent && (
+        <VacateSettlementModal
+          student={vacatingStudent}
+          onClose={() => setVacatingStudent(null)}
+          onCompleted={() => handleRefresh(true)}
+        />
+      )}
+
+      <DocumentPreviewModal url={previewDocUrl} onClose={() => setPreviewDocUrl(null)} />
 
       {showEditLayoutModal && activeBuilding && (
         <EditBuildingModal

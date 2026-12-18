@@ -26,7 +26,7 @@ import {
   getReminderScheduleSettings,
   updateReminderScheduleTime
 } from './services/reminderScheduler';
-import { calculateStudentDueStatus, getStudentMonthFeeStatus, computeStudentBillingLedger, getMonthlyFeeForMonth, resolveInitialLedgerSnapshot, getOrdinal, formatMonthLabel, getCycleForMonth, toMonthString, addMonths } from './services/billingHelper';
+import { calculateStudentDueStatus, getStudentMonthFeeStatus, computeStudentBillingLedger, computeStudentFeePeriods, getMonthlyFeeForMonth, resolveInitialLedgerSnapshot, getOrdinal, formatMonthLabel, getCycleForMonth, toMonthString, addMonths } from './services/billingHelper';
 import { generateFeeReceiptPDFBuffer, generateExitSettlementPDFBuffer } from './services/pdfService';
 import { sendPaymentReceiptEmail, sendEmail } from './services/emailService';
 import { createFinanceRouter } from './routes/financeRoutes';
@@ -481,8 +481,8 @@ app.get('/api/public/branding', (_req, res) => {
   res.json({ hostelName: settings.hostelName || 'VMR Hostel' });
 });
 
-app.get('/api/settings', (req, res) => {
-  const settings = readSettings();
+app.get('/api/settings', async (_req, res) => {
+  const settings = await initSettings(prisma);
   // Never expose plaintext or hashed admin password
   const safe = { ...settings };
   delete safe.adminPassword;
@@ -700,7 +700,7 @@ app.get('/api/fees/receipt/:feeId', async (req, res) => {
       where: { id: feeId },
       include: {
         receipt: true,
-        student: { include: { beds: { include: { room: true } } } }
+        student: { include: { beds: { include: { room: true } }, fees: true } }
       }
     });
 
@@ -721,13 +721,16 @@ app.get('/api/fees/receipt/:feeId', async (req, res) => {
       const joinDate = fee.student.dateOfJoining ? new Date(fee.student.dateOfJoining) : new Date();
       const joinDay = joinDate.getDate() || 1;
       const cycle = getCycleForMonth(joinDay, fee.month || currentMonth());
+      const { ledger: studentLedger, byFeeId } = computeStudentFeePeriods(fee.student, Number(settings.monthlyFee) || 6000, new Date());
+      const feePeriod = byFeeId.get(fee.id);
 
       pdfBuffer = await generateFeeReceiptPDFBuffer({
         receiptNo,
         paymentDate: fee.date ? fee.date.toLocaleDateString('en-IN') : new Date().toLocaleDateString('en-IN'),
-        monthLabel: monthLabel(fee.month),
-        cycleLabel: cycle.cycleLabel,
+        monthLabel: feePeriod?.periodLabel || monthLabel(fee.month),
+        cycleLabel: feePeriod?.cycleRangeLabel || cycle.cycleLabel,
         amount: fee.amount,
+        remainingBalance: studentLedger.totalRemainingDue,
         method: fee.method,
         upiProvider: fee.upiProvider,
         transactionRef: fee.transactionRef,
@@ -974,6 +977,8 @@ app.get('/api/students', async (req, res) => {
     const bed = s.beds.length > 0 ? s.beds[0] : null;
     const dueStatus = calculateStudentDueStatus(s, monthlyFee, now);
     const monthStatus = getStudentMonthFeeStatus(s, m, now, monthlyFee);
+    const { byFeeId } = computeStudentFeePeriods(s, monthlyFee, now);
+    const joinDay = s.dateOfJoining ? (new Date(s.dateOfJoining).getDate() || 1) : 1;
 
     const sJoinDate = s.dateOfJoining ? new Date(s.dateOfJoining) : new Date();
     const joiningMonthLabel = sJoinDate.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
@@ -982,6 +987,18 @@ app.get('/api/students', async (req, res) => {
     const feeStatus = isBeforeJoining
       ? 'Not Enrolled'
       : (dueStatus.totalPendingAmount > 0 ? 'Pending' : monthStatus.status);
+
+    const enrichedFeeRecord = feeRecord ? (() => {
+      const fp = byFeeId.get(feeRecord.id);
+      return {
+        ...feeRecord,
+        monthLabel: monthLabel(feeRecord.month),
+        cycleLabel: fp?.cycleRangeLabel || monthStatus.cycleLabel,
+        periodLabel: fp?.periodLabel || monthLabel(feeRecord.month),
+        cycleRangeLabel: fp?.cycleRangeLabel || monthStatus.cycleLabel,
+        coveredMonths: fp?.coveredMonths || []
+      };
+    })() : null;
 
     return {
       id: s.id,
@@ -1040,7 +1057,7 @@ app.get('/api/students', async (req, res) => {
       feeStatus,
       cycleLabel: monthStatus.cycleLabel,
       hasArrears: dueStatus.pendingMonthsCount > 0,
-      feeRecord: feeRecord || null,
+      feeRecord: enrichedFeeRecord,
       // Legacy overall field
       overallFeeStatus: s.feeStatus,
       room: bed ? bed.room.roomNumber : 'Unallocated',
@@ -1049,17 +1066,26 @@ app.get('/api/students', async (req, res) => {
       bedId: bed ? bed.id : null,
       roomDbId: bed ? bed.room.id : null,
       // Full fee history (only completed payments)
-      fees: s.fees.map(f => ({
-        id: f.id,
-        month: f.month,
-        monthLabel: monthLabel(f.month),
-        amount: f.amount,
-        date: f.date.toISOString().split('T')[0],
-        method: f.method,
-        upiProvider: f.upiProvider,
-        transactionRef: f.transactionRef,
-        status: f.status
-      }))
+      fees: s.fees.map(f => {
+        const fp = byFeeId.get(f.id);
+        const fallbackCycle = f.month && /^\d{4}-\d{2}$/.test(f.month) ? getCycleForMonth(joinDay, f.month).cycleLabel : '';
+        return {
+          id: f.id,
+          month: f.month,
+          monthLabel: monthLabel(f.month),
+          cycleLabel: fp?.cycleRangeLabel || fallbackCycle,
+          periodLabel: fp?.periodLabel || monthLabel(f.month),
+          cycleRangeLabel: fp?.cycleRangeLabel || fallbackCycle,
+          coveredMonths: fp?.coveredMonths || [],
+          amount: f.amount,
+          date: f.date.toISOString().split('T')[0],
+          method: f.method,
+          upiProvider: f.upiProvider,
+          transactionRef: f.transactionRef,
+          receiptNo: (f as any).receiptNo || null,
+          status: f.status
+        };
+      })
     };
   });
 
@@ -1876,9 +1902,22 @@ app.get('/api/rooms/:buildingId', async (req, res) => {
         // Use unified billing helper for accurate fee status
         const monthStatus = getStudentMonthFeeStatus(b.student, m, now, monthlyFee);
         const dueStatus = calculateStudentDueStatus(b.student, monthlyFee, now);
+        const { byFeeId } = computeStudentFeePeriods(b.student, monthlyFee, now);
         const feeRecord = (b.student?.fees || [])
           .filter(f => f.month === m && f.status === 'Completed')
           .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0] || null;
+        const feePeriod = feeRecord ? byFeeId.get(feeRecord.id) : null;
+        const sJoinFormatted = b.student.dateOfJoining
+          ? new Date(b.student.dateOfJoining).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+          : null;
+        const enrichedFeeRecord = feeRecord ? {
+          ...feeRecord,
+          monthLabel: monthLabel(feeRecord.month),
+          cycleLabel: feePeriod?.cycleRangeLabel || monthStatus.cycleLabel,
+          periodLabel: feePeriod?.periodLabel || monthLabel(feeRecord.month),
+          cycleRangeLabel: feePeriod?.cycleRangeLabel || monthStatus.cycleLabel,
+          coveredMonths: feePeriod?.coveredMonths || []
+        } : null;
         return {
           id: b.id,
           bedIndex: idx + 1,
@@ -1901,15 +1940,19 @@ app.get('/api/rooms/:buildingId', async (req, res) => {
             name: b.student.name,
             course: b.student.course,
             branch: b.student.branch,
+            rollNumber: b.student.rollNumber,
             phone: b.student.phone,
             parentName: b.student.parentName,
+            parentPhone: b.student.parentPhone,
+            address: b.student.address,
+            dateOfJoiningFormatted: sJoinFormatted,
             feeStatus: monthStatus.status,
             isPreSettled: Boolean(monthStatus.isPreSettled),
             paidViaAdvance: Boolean(monthStatus.paidViaAdvance),
             advanceCredit: dueStatus.advanceCredit || 0,
             securityDeposit: Number((b.student as any).securityDeposit) || 0,
             cycleLabel: monthStatus.cycleLabel,
-            feeRecord: feeRecord,
+            feeRecord: enrichedFeeRecord,
             totalPendingAmount: dueStatus.totalPendingAmount,
             amountDue: monthStatus.amountDue,
             pendingMonths: dueStatus.pendingMonths,
@@ -2142,7 +2185,7 @@ app.post('/api/fees/pay', async (req, res) => {
     // Fetch full student & room info for PDF & WhatsApp dispatch
     const student = await prisma.student.findUnique({
       where: { id: studentId },
-      include: { beds: { include: { room: true } } }
+      include: { beds: { include: { room: true } }, fees: true }
     });
 
     if (student) {
@@ -2154,14 +2197,17 @@ app.post('/api/fees/pay', async (req, res) => {
       const joinDate = student.dateOfJoining ? new Date(student.dateOfJoining) : new Date();
       const joinDay = joinDate.getDate() || 1;
       const cycle = getCycleForMonth(joinDay, storageMonth);
-      const receiptCycleLabel = isOpeningSettlement ? 'Brought Forward Dues' : cycle.cycleLabel;
+      const { byFeeId } = computeStudentFeePeriods(student, Number(settings.monthlyFee) || 6000, new Date());
+      const feePeriod = byFeeId.get(fee.id);
+      const receiptPeriodLabel = feePeriod?.periodLabel || label;
+      const receiptCycleLabel = feePeriod?.cycleRangeLabel || (isOpeningSettlement ? 'Brought Forward Dues' : cycle.cycleLabel);
 
       // 1. Generate PDF Receipt Buffer
       try {
         const pdfBuffer = await generateFeeReceiptPDFBuffer({
           receiptNo,
           paymentDate: formattedDate,
-          monthLabel: label,
+          monthLabel: receiptPeriodLabel,
           cycleLabel: receiptCycleLabel,
           amount: finalAmount,
           remainingBalance: updatedLedger.totalRemainingDue,
@@ -2219,7 +2265,7 @@ app.post('/api/fees/pay', async (req, res) => {
               receiptNo,
               amount: finalAmount,
               remainingBalance: updatedLedger.totalRemainingDue,
-              monthLabel: label,
+              monthLabel: receiptCycleLabel ? `${receiptPeriodLabel} (${receiptCycleLabel})` : receiptPeriodLabel,
               paymentDate: formattedDate,
               method,
               upiProvider: upiProvider || null,
@@ -2352,7 +2398,10 @@ app.post('/api/fees/:feeId/email-receipt', async (req, res) => {
     const joinDate = fee.student.dateOfJoining ? new Date(fee.student.dateOfJoining) : new Date();
     const joinDay = joinDate.getDate() || 1;
     const cycle = getCycleForMonth(joinDay, fee.month || currentMonth());
-    const studentLedger = computeStudentBillingLedger(fee.student, Number(settings.monthlyFee) || 6000, new Date());
+    const { ledger: studentLedger, byFeeId } = computeStudentFeePeriods(fee.student, Number(settings.monthlyFee) || 6000, new Date());
+    const feePeriod = byFeeId.get(fee.id);
+    const receiptPeriodLabel = feePeriod?.periodLabel || label;
+    const receiptCycleLabel = feePeriod?.cycleRangeLabel || cycle.cycleLabel;
 
     // Get or generate PDF Buffer
     let pdfBuffer: Buffer;
@@ -2362,8 +2411,8 @@ app.post('/api/fees/:feeId/email-receipt', async (req, res) => {
       pdfBuffer = await generateFeeReceiptPDFBuffer({
         receiptNo,
         paymentDate: formattedDate,
-        monthLabel: label,
-        cycleLabel: cycle.cycleLabel,
+        monthLabel: receiptPeriodLabel,
+        cycleLabel: receiptCycleLabel,
         amount: Number(fee.amount),
         remainingBalance: studentLedger.totalRemainingDue,
         method: fee.method,
@@ -2408,7 +2457,7 @@ app.post('/api/fees/:feeId/email-receipt', async (req, res) => {
       receiptNo,
       amount: Number(fee.amount),
       remainingBalance: studentLedger.totalRemainingDue,
-      monthLabel: label,
+      monthLabel: receiptCycleLabel ? `${receiptPeriodLabel} (${receiptCycleLabel})` : receiptPeriodLabel,
       paymentDate: formattedDate,
       method: fee.method,
       upiProvider: fee.upiProvider || null,
@@ -2569,33 +2618,62 @@ app.get('/api/fees/transactions', async (req, res) => {
 
   const txs = await prisma.fee.findMany({
     where,
-    include: { student: { include: { beds: { include: { room: true } } } } },
+    include: { student: { include: { beds: { include: { room: true } }, fees: true } } },
     orderBy: { date: 'desc' },
     take: 100 // cap results for performance
   });
-  res.json(txs.map(t => ({
-    id: t.id,
-    studentId: t.studentId,
-    student: t.student.name,
-    course: t.student.course,
-    branch: t.student.branch,
-    address: t.student.address,
-    phone: t.student.phone,
-    parentPhone: t.student.parentPhone,
-    room: t.student.beds.length > 0 ? t.student.beds[0].room.roomNumber : 'Unallocated',
-    bedNumber: t.student.beds.length > 0 ? t.student.beds[0].bedNumber : null,
-    month: t.month,
-    monthLabel: monthLabel(t.month),
-    amount: t.amount,
-    date: t.date.toISOString().split('T')[0],
-    method: t.method,
-    upiProvider: t.upiProvider,
-    transactionRef: t.transactionRef,
-    receiptNo: (t as any).receiptNo || null,
-    whatsappStatus: (t as any).whatsappStatus || null,
-    whatsappMsgId: (t as any).whatsappMsgId || null,
-    status: t.status
-  })));
+  const settings = readSettings();
+  const monthlyFee = Number(settings.monthlyFee) || 6000;
+  const now = new Date();
+  const periodCache = new Map<string, ReturnType<typeof computeStudentFeePeriods>>();
+
+  res.json(txs.map(t => {
+    let periodInfo = periodCache.get(t.studentId);
+    if (!periodInfo) {
+      periodInfo = computeStudentFeePeriods(t.student, monthlyFee, now);
+      periodCache.set(t.studentId, periodInfo);
+    }
+    const feePeriod = periodInfo.byFeeId.get(t.id);
+    const joinDay = t.student.dateOfJoining ? (new Date(t.student.dateOfJoining).getDate() || 1) : 1;
+    const fallbackCycle = t.month && /^\d{4}-\d{2}$/.test(t.month) ? getCycleForMonth(joinDay, t.month).cycleLabel : '';
+    const sJoinFormatted = t.student.dateOfJoining
+      ? new Date(t.student.dateOfJoining).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+      : null;
+
+    return {
+      id: t.id,
+      studentId: t.studentId,
+      student: t.student.name,
+      course: t.student.course,
+      branch: t.student.branch,
+      rollNumber: t.student.rollNumber,
+      dateOfJoiningFormatted: sJoinFormatted,
+      address: t.student.address,
+      phone: t.student.phone,
+      parentPhone: t.student.parentPhone,
+      room: t.student.beds.length > 0 ? t.student.beds[0].room.roomNumber : 'Unallocated',
+      bedNumber: t.student.beds.length > 0 ? t.student.beds[0].bedNumber : null,
+      month: t.month,
+      monthLabel: monthLabel(t.month),
+      cycleLabel: feePeriod?.cycleRangeLabel || fallbackCycle,
+      periodLabel: feePeriod?.periodLabel || monthLabel(t.month),
+      cycleRangeLabel: feePeriod?.cycleRangeLabel || fallbackCycle,
+      coveredMonths: feePeriod?.coveredMonths || [],
+      remainingBalance: periodInfo.ledger.totalRemainingDue,
+      totalPendingAmount: periodInfo.ledger.totalRemainingDue,
+      advanceCredit: periodInfo.ledger.advanceCredit || 0,
+      securityDeposit: Number((t.student as any).securityDeposit) || 0,
+      amount: t.amount,
+      date: t.date.toISOString().split('T')[0],
+      method: t.method,
+      upiProvider: t.upiProvider,
+      transactionRef: t.transactionRef,
+      receiptNo: (t as any).receiptNo || null,
+      whatsappStatus: (t as any).whatsappStatus || null,
+      whatsappMsgId: (t as any).whatsappMsgId || null,
+      status: t.status
+    };
+  }));
 });
 
 // Get per-student full payment history
@@ -2646,6 +2724,8 @@ app.get('/api/fees/monthly-status', async (req, res) => {
     const bed = s.beds[0] || null;
     const dueStatus = calculateStudentDueStatus(s, monthlyFee, now);
     const monthStatus = getStudentMonthFeeStatus(s, m, now, monthlyFee);
+    const { byFeeId } = computeStudentFeePeriods(s, monthlyFee, now);
+    const feePeriod = feeRecord ? byFeeId.get(feeRecord.id) : null;
 
     const sJoinDate = s.dateOfJoining ? new Date(s.dateOfJoining) : new Date();
     const joiningMonthLabel = sJoinDate.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
@@ -2657,6 +2737,7 @@ app.get('/api/fees/monthly-status', async (req, res) => {
       name: s.name,
       course: s.course,
       branch: s.branch,
+      rollNumber: s.rollNumber,
       address: s.address,
       phone: s.phone,
       parentPhone: s.parentPhone,
@@ -2681,8 +2762,12 @@ app.get('/api/fees/monthly-status', async (req, res) => {
       pendingMonths: isBeforeJoining ? [] : dueStatus.pendingMonths,
       pendingMonthsList: isBeforeJoining ? [] : dueStatus.pendingMonths.map(p => p.monthLabel),
       totalPendingAmount: isBeforeJoining ? 0 : dueStatus.totalPendingAmount,
+      remainingBalance: isBeforeJoining ? 0 : dueStatus.totalPendingAmount,
       feeStatus: monthStatus.status,
-      cycleLabel: monthStatus.cycleLabel,
+      cycleLabel: feePeriod?.cycleRangeLabel || monthStatus.cycleLabel,
+      periodLabel: feePeriod?.periodLabel || monthLabel(m),
+      cycleRangeLabel: feePeriod?.cycleRangeLabel || monthStatus.cycleLabel,
+      coveredMonths: feePeriod?.coveredMonths || [],
       hasArrears: dueStatus.pendingMonthsCount > 0,
       amount: feeRecord?.amount || (isBeforeJoining || monthStatus.isPreSettled ? 0 : (monthStatus.amountDue || getMonthlyFeeForMonth(m, settings))),
       paymentDate: feeRecord && feeRecord.status === 'Completed' ? feeRecord.date.toISOString().split('T')[0] : null,

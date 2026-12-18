@@ -28,10 +28,10 @@ const DEFAULT_SETTINGS: AppSettingsData = {
   hostelAddress: '',
   upiId: '',
   upiName: 'VMR Hostel',
-  monthlyFee: 6999,
-  feeEffectiveMonth: '2026-11',
-  previousMonthlyFee: 6000,
-  feeSchedule: '[{"effectiveMonth":"2020-01","fee":6000},{"effectiveMonth":"2026-11","fee":6999}]',
+  monthlyFee: 6000,
+  feeEffectiveMonth: '2026-05',
+  previousMonthlyFee: 5500,
+  feeSchedule: '[{"effectiveMonth":"2020-01","fee":5500},{"effectiveMonth":"2026-05","fee":6000}]',
   securityDeposit: 5000,
   lateFinePerDay: 50,
   dueDateDay: 10,
@@ -87,9 +87,9 @@ export async function initSettings(prisma: PrismaClient): Promise<AppSettingsDat
       upiId: row.upiId || '',
       upiName: row.upiName,
       monthlyFee: Number(row.monthlyFee),
-      feeEffectiveMonth: (row as any).feeEffectiveMonth || '2026-11',
-      previousMonthlyFee: (row as any).previousMonthlyFee !== null && (row as any).previousMonthlyFee !== undefined ? Number((row as any).previousMonthlyFee) : 6000,
-      feeSchedule: (row as any).feeSchedule || '[{"effectiveMonth":"2020-01","fee":6000},{"effectiveMonth":"2026-11","fee":6999}]',
+      feeEffectiveMonth: (row as any).feeEffectiveMonth || '2026-05',
+      previousMonthlyFee: (row as any).previousMonthlyFee !== null && (row as any).previousMonthlyFee !== undefined ? Number((row as any).previousMonthlyFee) : 5500,
+      feeSchedule: (row as any).feeSchedule || '[{"effectiveMonth":"2020-01","fee":5500},{"effectiveMonth":"2026-05","fee":6000}]',
       securityDeposit: Number(row.securityDeposit),
       lateFinePerDay: Number(row.lateFinePerDay),
       dueDateDay: Number(row.dueDateDay),
@@ -99,7 +99,9 @@ export async function initSettings(prisma: PrismaClient): Promise<AppSettingsDat
     return _settingsCache;
   } catch (err: any) {
     console.error('[SettingsService] DB connection error while loading settings:', err.message);
-    _settingsCache = { ...DEFAULT_SETTINGS };
+    if (!_settingsCache) {
+      _settingsCache = { ...DEFAULT_SETTINGS };
+    }
     return _settingsCache;
   }
 }
@@ -135,17 +137,17 @@ export async function saveSettings(prisma: PrismaClient, incoming: Partial<AppSe
     ? Number(incoming.dueDateDay)
     : Number(current.dueDateDay);
 
-  let feeEffectiveMonth = incoming.feeEffectiveMonth || current.feeEffectiveMonth || '2026-11';
+  let feeEffectiveMonth = incoming.feeEffectiveMonth || current.feeEffectiveMonth || '2026-05';
   let previousMonthlyFee = incoming.previousMonthlyFee !== undefined && incoming.previousMonthlyFee !== null
     ? Number(incoming.previousMonthlyFee)
-    : (current.previousMonthlyFee !== undefined && current.previousMonthlyFee !== null ? Number(current.previousMonthlyFee) : 6000);
+    : (current.previousMonthlyFee !== undefined && current.previousMonthlyFee !== null ? Number(current.previousMonthlyFee) : 5500);
 
   // If monthlyFee changed, update effective month and previousMonthlyFee
   if (incoming.monthlyFee !== undefined && Number(incoming.monthlyFee) !== Number(current.monthlyFee)) {
     if (incoming.previousMonthlyFee === undefined || incoming.previousMonthlyFee === null) {
-      previousMonthlyFee = Number(current.monthlyFee) || 6000;
+      previousMonthlyFee = Number(current.monthlyFee) || 5500;
     }
-    feeEffectiveMonth = incoming.feeEffectiveMonth || current.feeEffectiveMonth || '2026-11';
+    feeEffectiveMonth = incoming.feeEffectiveMonth || current.feeEffectiveMonth || '2026-05';
   }
 
   // Construct feeSchedule ensuring months prior to feeEffectiveMonth are locked at previousMonthlyFee, and effective month onwards uses monthlyFee

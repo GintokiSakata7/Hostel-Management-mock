@@ -1,11 +1,12 @@
 import {
   Users, BedDouble, AlertCircle, IndianRupee, Activity, CheckCircle2,
   Home, TrendingUp, ArrowUpRight, Calendar, ShieldCheck, ChevronRight,
-  Zap, Building2, AlertTriangle
+  Zap, Building2, AlertTriangle, UserPlus
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useBuilding } from '../components/BuildingContext';
+import { AdmissionForm, DocumentPreviewModal } from './Students';
 
 const Gauge = ({ value, max, color, size = 96 }: { value: number; max: number; color: string; size?: number }) => {
   const pct = max > 0 ? Math.round((value / max) * 100) : 0;
@@ -44,6 +45,8 @@ export default function Dashboard() {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [mobileTab, setMobileTab] = useState<'all' | 'occupancy' | 'finance' | 'activity'>('all');
   const [activityFilter, setActivityFilter] = useState<'all' | 'fee' | 'complaint'>('all');
+  const [showAddStudent, setShowAddStudent] = useState(false);
+  const [previewDocUrl, setPreviewDocUrl] = useState<string | null>(null);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -51,24 +54,25 @@ export default function Dashboard() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  useEffect(() => {
-    const fetchDashboard = async () => {
-      setLoading(true);
-      try {
-        const [statsRes, actsRes] = await Promise.all([
-          fetch(`/api/stats?buildingId=${selectedBuildingId}`),
-          fetch(`/api/activities?buildingId=${selectedBuildingId}`),
-        ]);
-        if (statsRes.ok) setStats(await statsRes.json());
-        if (actsRes.ok) setActivities(await actsRes.json());
-      } catch (e) {
-        console.error('Failed to fetch dashboard data', e);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchDashboard();
+  const fetchDashboard = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const [statsRes, actsRes] = await Promise.all([
+        fetch(`/api/stats?buildingId=${selectedBuildingId}`),
+        fetch(`/api/activities?buildingId=${selectedBuildingId}`),
+      ]);
+      if (statsRes.ok) setStats(await statsRes.json());
+      if (actsRes.ok) setActivities(await actsRes.json());
+    } catch (e) {
+      console.error('Failed to fetch dashboard data', e);
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, [selectedBuildingId]);
+
+  useEffect(() => {
+    fetchDashboard();
+  }, [fetchDashboard]);
 
   if (loading || !stats) {
     return (
@@ -136,20 +140,30 @@ export default function Dashboard() {
           </p>
         </div>
 
-        {/* Quick building switcher badge or status */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          background: 'var(--surface-2)',
-          border: '1px solid var(--border-dim)',
-          padding: '6px 12px',
-          borderRadius: 12,
-          fontSize: '0.78rem'
-        }}>
-          <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--success)' }} />
-          <span style={{ color: 'var(--text-muted)' }}>Occupancy Rate:</span>
-          <strong style={{ color: 'var(--primary)' }}>{occupancyPct}%</strong>
+        {/* Quick Add Student shortcut + Occupancy badge */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="primary-btn"
+            onClick={() => setShowAddStudent(true)}
+            style={{ padding: '7px 14px', fontSize: '0.8rem', minHeight: 36, gap: '6px' }}
+          >
+            <UserPlus size={15} /> Add Student
+          </button>
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            background: 'var(--surface-2)',
+            border: '1px solid var(--border-dim)',
+            padding: '6px 12px',
+            borderRadius: 12,
+            fontSize: '0.78rem'
+          }}>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--success)' }} />
+            <span style={{ color: 'var(--text-muted)' }}>Occupancy Rate:</span>
+            <strong style={{ color: 'var(--primary)' }}>{occupancyPct}%</strong>
+          </div>
         </div>
       </div>
 
@@ -647,6 +661,22 @@ export default function Dashboard() {
         )}
 
       </div>
+
+      {showAddStudent && (
+        <AdmissionForm
+          student={null}
+          isMobile={isMobile}
+          onClose={() => setShowAddStudent(false)}
+          onSave={() => fetchDashboard(true)}
+          onPreviewDoc={(url) => setPreviewDocUrl(url)}
+          onOpenRoomsPage={() => {
+            setShowAddStudent(false);
+            navigate('/rooms');
+          }}
+        />
+      )}
+
+      <DocumentPreviewModal url={previewDocUrl} onClose={() => setPreviewDocUrl(null)} />
     </div>
   );
 }

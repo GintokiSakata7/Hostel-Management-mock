@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Search, UserPlus, Edit2, Trash2, X, IndianRupee, Calendar, Printer,
   User, Users, BedDouble, Phone, Mail, Shield, ChevronDown, ChevronUp, Clock, Send, MessageSquare, PhoneCall,
-  Upload, FileText, Camera, CheckCircle, Eye, ExternalLink, UserMinus, RotateCcw, UserCheck, Archive, Download
+  Upload, FileText, Camera, CheckCircle, Eye, ExternalLink, UserMinus, RotateCcw, UserCheck, Archive, Download, UserX
 } from 'lucide-react';
 import Modal from '../components/Modal';
 import ConfirmModal from '../components/ConfirmModal';
@@ -25,7 +25,7 @@ const MONTHS = Array.from({ length: 12 }, (_, i) => {
   return { value: `${y}-${m}`, label: d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) };
 });
 
-const COURSES = ['B.Tech', 'Diploma', 'BOT', 'Masters', 'Hyderabad'];
+const COURSES = ['B.Tech', 'Diploma', 'Masters', 'JOB', 'Others'];
 
 const EMPTY_FORM = {
   name: '',
@@ -49,7 +49,7 @@ const EMPTY_FORM = {
 function PaymentModal({ student, selectedMonth, onClose, onSuccess }: { student: any; selectedMonth: string; onClose: () => void; onSuccess: () => void }) {
   const { showToast } = useToast();
   const { settings } = useSettings();
-  const monthlyFee = settings?.monthlyFee || 5500;
+  const monthlyFee = settings?.monthlyFee || 6000;
 
   // Build pending months list: existing arrears first (FIFO), then selected month
   const pendingMonths: { value: string; label: string; cycleLabel?: string; amount?: number }[] = [];
@@ -257,13 +257,73 @@ function PaymentModal({ student, selectedMonth, onClose, onSuccess }: { student:
   );
 }
 
-function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobile, onSendReminder, onPreviewDoc, onCheckout }: { student: any; selectedMonth: string; onClose: () => void; onRefresh: () => void; isMobile: boolean; onSendReminder?: (student: any) => void; onPreviewDoc: (url: string) => void; onCheckout?: (student: any) => void }) {
+export function DocumentPreviewModal({ url, onClose }: { url: string | null; onClose: () => void }) {
+  if (!url) return null;
+  return (
+    <Modal isOpen onClose={onClose} title="Document Inspector" zIndex={2700}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div style={{ width: '100%', minHeight: 280, maxHeight: '70vh', overflowY: 'auto', background: 'rgba(0,0,0,0.4)', borderRadius: 14, padding: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', border: '1px solid var(--border-dim)' }}>
+          {url.toLowerCase().endsWith('.pdf') || url.startsWith('data:application/pdf') ? (
+            <iframe
+              src={url}
+              title="Document Preview"
+              style={{ width: '100%', height: '65vh', border: 'none', borderRadius: 8, background: '#fff' }}
+            />
+          ) : (
+            <img
+              src={url}
+              alt="Document Attachment Preview"
+              style={{ maxWidth: '100%', maxHeight: '65vh', objectFit: 'contain', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.5)' }}
+            />
+          )}
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ fontSize: '0.8rem', color: 'var(--primary)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 600 }}
+          >
+            <ExternalLink size={14} /> Open in new tab
+          </a>
+          <button className="primary-btn" onClick={onClose} style={{ padding: '6px 20px', fontSize: '0.85rem' }}>
+            Close
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export function StudentDetailCard({
+  student,
+  selectedMonth,
+  onClose,
+  onRefresh,
+  isMobile,
+  onSendReminder,
+  onPreviewDoc,
+  onCheckout,
+  onEdit,
+  onDeallocate
+}: {
+  student: any;
+  selectedMonth: string;
+  onClose: () => void;
+  onRefresh: () => void;
+  isMobile: boolean;
+  onSendReminder?: (student: any) => void;
+  onPreviewDoc: (url: string) => void;
+  onCheckout?: (student: any) => void;
+  onEdit?: (student: any) => void;
+  onDeallocate?: (student: any) => void;
+}) {
   const [activeTab, setActiveTab] = useState<'overview' | 'docs' | 'notice' | 'history'>('overview');
   const { showToast } = useToast();
   const { settings } = useSettings();
-  const monthlyFee = settings?.monthlyFee || 5500;
+  const monthlyFee = settings?.monthlyFee || 6000;
   const [showPayment, setShowPayment] = useState(false);
-  const [showReceipt, setShowReceipt] = useState(false);
+  const [receiptTargetFee, setReceiptTargetFee] = useState<any>(null);
 
   const [noticeForm, setNoticeForm] = useState({
     isOnNotice: student.isOnNotice || false,
@@ -304,7 +364,7 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
         <div className={isMobile ? 'bottom-sheet' : 'glass-heavy'} style={isMobile ? { maxHeight: '88dvh', overflowY: 'auto', overscrollBehavior: 'contain', touchAction: 'pan-y', WebkitOverflowScrolling: 'touch', padding: '18px 16px 24px' } : { width: '100%', maxWidth: 620, maxHeight: 'calc(100dvh - 3rem)', overflowY: 'auto', overscrollBehavior: 'contain', touchAction: 'pan-y', WebkitOverflowScrolling: 'touch', padding: '1.75rem', position: 'relative', borderRadius: 24, margin: '1rem', border: '1px solid var(--border-light)', boxShadow: '0 20px 50px rgba(0,0,0,0.6)' }}
           onClick={e => e.stopPropagation()}>
           {isMobile && <div className="bottom-sheet-handle" />}
-          
+
           {/* Close Button */}
           <button className="icon-btn-small" onClick={onClose} style={{ position: 'absolute', top: 16, right: 16, background: 'rgba(255,255,255,0.08)', borderRadius: '50%' }}><X size={18} /></button>
 
@@ -312,12 +372,12 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
           <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', marginBottom: '1.25rem', paddingRight: '2rem' }}>
             <div style={{ position: 'relative' }}>
               {student.photoUrl ? (
-                <img 
-                  src={student.photoUrl} 
-                  alt={student.name} 
+                <img
+                  src={student.photoUrl}
+                  alt={student.name}
                   onClick={() => onPreviewDoc(student.photoUrl)}
                   title="Click to inspect photo"
-                  style={{ width: 76, height: 76, borderRadius: 22, objectFit: 'cover', border: '2px solid var(--primary)', boxShadow: '0 8px 24px rgba(249,115,22,0.35)', flexShrink: 0, cursor: 'pointer' }} 
+                  style={{ width: 76, height: 76, borderRadius: 22, objectFit: 'cover', border: '2px solid var(--primary)', boxShadow: '0 8px 24px rgba(249,115,22,0.35)', flexShrink: 0, cursor: 'pointer' }}
                 />
               ) : (
                 <div style={{ width: 76, height: 76, borderRadius: 22, background: 'linear-gradient(135deg, #f97316 0%, #ec4899 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2.2rem', fontWeight: 800, color: '#fff', boxShadow: '0 8px 24px rgba(249,115,22,0.35)', flexShrink: 0 }}>
@@ -339,10 +399,10 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
               <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: 3 }}>
                 {student.course}
               </div>
-              <div style={{ display: 'flex', gap: '8px', marginTop: 8, alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '8px', marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 {student.room !== 'Unallocated' ? (
                   <span className="room-badge" style={{ background: 'rgba(34,197,94,0.15)', color: '#4ade80', border: '1px solid rgba(34,197,94,0.3)', padding: '3px 10px', borderRadius: 8, fontSize: '0.78rem', fontWeight: 700 }}>
-                    🏠 Room {student.room}
+                    🏠 Room {student.room}{student.bedNumber ? ` · Bed ${student.bedNumber}` : ''}
                   </span>
                 ) : (
                   <span style={{ background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.3)', padding: '3px 10px', borderRadius: 8, fontSize: '0.78rem', fontWeight: 600 }}>
@@ -353,6 +413,24 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
                   <a href={`tel:${student.phone}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: 'rgba(255,255,255,0.06)', color: 'var(--text-muted)', padding: '3px 10px', borderRadius: 8, fontSize: '0.78rem', textDecoration: 'none', fontWeight: 500 }}>
                     <Phone size={12} /> Call
                   </a>
+                )}
+                {onEdit && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(student)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: 'rgba(249,115,22,0.12)', color: 'var(--primary)', border: '1px solid rgba(249,115,22,0.32)', padding: '3px 10px', borderRadius: 8, fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    <Edit2 size={12} /> Edit Details
+                  </button>
+                )}
+                {onDeallocate && (
+                  <button
+                    type="button"
+                    onClick={() => onDeallocate(student)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: 'rgba(239,68,68,0.1)', color: '#f87171', border: '1px solid rgba(239,68,68,0.28)', padding: '3px 10px', borderRadius: 8, fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    <UserX size={12} /> Deallocate Bed
+                  </button>
                 )}
               </div>
             </div>
@@ -455,29 +533,29 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
             }
 
             return (
-              <div style={{ 
-                borderRadius: 16, 
-                padding: '1.1rem 1.25rem', 
-                background: isPaidThisMonth 
-                  ? 'linear-gradient(135deg, rgba(34,197,94,0.15) 0%, rgba(16,185,129,0.05) 100%)' 
-                  : 'linear-gradient(135deg, rgba(249,115,22,0.18) 0%, rgba(234,179,8,0.08) 100%)', 
-                border: `1px solid ${isPaidThisMonth ? 'rgba(34,197,94,0.35)' : 'rgba(249,115,22,0.4)'}`, 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'space-between', 
+              <div style={{
+                borderRadius: 16,
+                padding: '1.1rem 1.25rem',
+                background: isPaidThisMonth
+                  ? 'linear-gradient(135deg, rgba(34,197,94,0.15) 0%, rgba(16,185,129,0.05) 100%)'
+                  : 'linear-gradient(135deg, rgba(249,115,22,0.18) 0%, rgba(234,179,8,0.08) 100%)',
+                border: `1px solid ${isPaidThisMonth ? 'rgba(34,197,94,0.35)' : 'rgba(249,115,22,0.4)'}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
                 marginBottom: '1.25rem',
                 boxShadow: isPaidThisMonth ? '0 4px 20px rgba(34,197,94,0.1)' : '0 4px 20px rgba(249,115,22,0.15)'
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div style={{ 
-                    width: 44, 
-                    height: 44, 
-                    borderRadius: 12, 
-                    background: isPaidThisMonth ? 'rgba(34,197,94,0.2)' : 'rgba(249,115,22,0.2)', 
-                    display: 'flex', 
-                    alignItems: 'center', 
+                  <div style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 12,
+                    background: isPaidThisMonth ? 'rgba(34,197,94,0.2)' : 'rgba(249,115,22,0.2)',
+                    display: 'flex',
+                    alignItems: 'center',
                     justifyContent: 'center',
-                    color: isPaidThisMonth ? '#4ade80' : '#fb923c' 
+                    color: isPaidThisMonth ? '#4ade80' : '#fb923c'
                   }}>
                     <IndianRupee size={22} />
                   </div>
@@ -501,7 +579,7 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
 
                   {isPaidThisMonth ? (
                     feeRecord ? (
-                      <button className="primary-btn" title="Print Receipt" onClick={() => setShowReceipt(true)} style={{ background: 'rgba(34,197,94,0.2)', color: '#4ade80', border: '1px solid rgba(34,197,94,0.4)', padding: '7px 12px', fontSize: '0.82rem', gap: '6px' }}>
+                      <button className="primary-btn" title="Print Receipt" onClick={() => setReceiptTargetFee(feeRecord)} style={{ background: 'rgba(34,197,94,0.2)', color: '#4ade80', border: '1px solid rgba(34,197,94,0.4)', padding: '7px 12px', fontSize: '0.82rem', gap: '6px' }}>
                         <Printer size={15} /> Receipt
                       </button>
                     ) : (
@@ -720,8 +798,8 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
                           {net > 0
                             ? `Net Refund to Student on Vacate: ₹${net.toLocaleString('en-IN')}`
                             : net < 0
-                            ? `Collect ₹${Math.abs(net).toLocaleString('en-IN')} remaining after applying Advance`
-                            : 'Advance exactly settles pending dues (₹0 balance)'}
+                              ? `Collect ₹${Math.abs(net).toLocaleString('en-IN')} remaining after applying Advance`
+                              : 'Advance exactly settles pending dues (₹0 balance)'}
                         </div>
                       </div>
                       {held > 0 && due > 0 && (
@@ -739,9 +817,9 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
                 })()}
 
                 <label className="student-detail-box" style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '0.88rem', fontWeight: 600, padding: '12px' }}>
-                  <input 
-                    type="checkbox" 
-                    checked={noticeForm.isOnNotice} 
+                  <input
+                    type="checkbox"
+                    checked={noticeForm.isOnNotice}
                     onChange={e => setNoticeForm({ ...noticeForm, isOnNotice: e.target.checked })}
                     style={{ width: 18, height: 18, accentColor: 'var(--primary)', cursor: 'pointer' }}
                   />
@@ -753,18 +831,18 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
                     <div className="responsive-grid-2" style={{ gap: '10px' }}>
                       <div>
                         <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginBottom: 4, fontWeight: 500 }}>Expected Vacating Date</label>
-                        <input 
-                          type="date" 
-                          className="custom-input" 
+                        <input
+                          type="date"
+                          className="custom-input"
                           style={{ padding: '8px 12px', fontSize: '0.85rem' }}
-                          value={noticeForm.noticeVacateDate} 
-                          onChange={e => setNoticeForm({ ...noticeForm, noticeVacateDate: e.target.value })} 
+                          value={noticeForm.noticeVacateDate}
+                          onChange={e => setNoticeForm({ ...noticeForm, noticeVacateDate: e.target.value })}
                         />
                       </div>
                       <div>
                         <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginBottom: 4, fontWeight: 500 }}>Quick Shortcut Preset</label>
-                        <button 
-                          type="button" 
+                        <button
+                          type="button"
                           className="custom-select"
                           style={{ width: '100%', padding: '8px', fontSize: '0.8rem', color: 'var(--primary)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                           onClick={() => {
@@ -781,12 +859,12 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
                     </div>
                     <div>
                       <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginBottom: 4, fontWeight: 500 }}>Vacating Reason / Notes</label>
-                      <input 
-                        className="custom-input" 
+                      <input
+                        className="custom-input"
                         style={{ padding: '8px 12px', fontSize: '0.85rem' }}
-                        value={noticeForm.noticeReason} 
-                        onChange={e => setNoticeForm({ ...noticeForm, noticeReason: e.target.value })} 
-                        placeholder="e.g. Course completed / Relocating next month" 
+                        value={noticeForm.noticeReason}
+                        onChange={e => setNoticeForm({ ...noticeForm, noticeReason: e.target.value })}
+                        placeholder="e.g. Course completed / Relocating next month"
                       />
                     </div>
                   </div>
@@ -803,9 +881,9 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
                       <UserMinus size={14} /> Checkout &amp; Final Settle
                     </button>
                   )}
-                  <button 
-                    type="button" 
-                    className="primary-btn" 
+                  <button
+                    type="button"
+                    className="primary-btn"
                     disabled={updatingNotice}
                     onClick={handleUpdateNoticeStatus}
                     style={{ padding: '8px 20px', fontSize: '0.85rem' }}
@@ -826,16 +904,24 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
                 </div>
               ) : (
                 (student.fees || []).map((f: any) => (
-                  <div key={f.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: 12, border: '1px solid rgba(34,197,94,0.2)' }}>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}>{f.monthLabel}</div>
-                      <div style={{ color: 'var(--text-muted)', fontSize: '0.74rem', marginTop: 2 }}>{f.date} · {f.method}{f.upiProvider ? ` (${f.upiProvider})` : ''}</div>
+                  <div key={f.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: 12, border: '1px solid rgba(34,197,94,0.2)', gap: '10px' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}>
+                        {f.periodLabel || f.monthLabel}
+                        {f.cycleRangeLabel ? <span style={{ fontWeight: 500, fontSize: '0.76rem', color: 'var(--text-muted)' }}> · {f.cycleRangeLabel}</span> : null}
+                      </div>
+                      <div style={{ color: 'var(--text-muted)', fontSize: '0.74rem', marginTop: 2 }}>
+                        {f.date} · {f.method}{f.upiProvider ? ` (${f.upiProvider})` : ''}{f.receiptNo ? ` · S.No: ${f.receiptNo}` : ''}
+                      </div>
                     </div>
-                    <div style={{ textAlign: 'right', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ textAlign: 'right', display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
                       <div>
                         <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#4ade80' }}>₹{Number(f.amount).toLocaleString()}</div>
                         <span style={{ fontSize: '0.68rem', color: '#4ade80', fontWeight: 600 }}>✓ Paid</span>
                       </div>
+                      <button className="icon-btn-small" title="Print Payment Voucher" onClick={() => setReceiptTargetFee(f)}>
+                        <Printer size={14} />
+                      </button>
                     </div>
                   </div>
                 ))
@@ -846,7 +932,27 @@ function StudentDetailCard({ student, selectedMonth, onClose, onRefresh, isMobil
       </div>
 
       {showPayment && <PaymentModal student={student} selectedMonth={selectedMonth} onClose={() => setShowPayment(false)} onSuccess={() => { setShowPayment(false); onRefresh(); }} />}
-      {showReceipt && feeRecord && <PrintReceiptModal record={{ ...feeRecord, name: student.name, room: student.room, phone: student.phone, parentPhone: student.parentPhone, address: student.address, paymentDate: feeRecord.date }} onClose={() => setShowReceipt(false)} />}
+      {receiptTargetFee && (
+        <PrintReceiptModal
+          record={{
+            ...receiptTargetFee,
+            name: student.name,
+            course: student.course,
+            branch: student.branch,
+            rollNumber: student.rollNumber,
+            room: student.room,
+            bedNumber: student.bedNumber,
+            phone: student.phone,
+            parentPhone: student.parentPhone,
+            address: student.address,
+            paymentDate: receiptTargetFee.date,
+            remainingBalance: student.totalPendingAmount,
+            advanceCredit: student.advanceCredit,
+            securityDeposit: student.securityDeposit
+          }}
+          onClose={() => setReceiptTargetFee(null)}
+        />
+      )}
     </>
   );
 }
@@ -867,14 +973,14 @@ const F = ({ label, col, hint, error, children }: { label: string; col?: boolean
   </div>
 );
 
-function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc, onOpenRoomsPage }: { student: any; onClose: () => void; onSave: () => void; isMobile: boolean; onPreviewDoc: (url: string) => void; onOpenRoomsPage: () => void }) {
+export function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc, onOpenRoomsPage }: { student: any; onClose: () => void; onSave: () => void; isMobile: boolean; onPreviewDoc: (url: string) => void; onOpenRoomsPage: () => void }) {
   const { showToast } = useToast();
   const { settings } = useSettings();
-  const monthlyFee = Number(settings?.monthlyFee) || 6999;
+  const monthlyFee = Number(settings?.monthlyFee) || 6000;
   const previousMonthlyFee = settings?.previousMonthlyFee !== undefined && settings?.previousMonthlyFee !== null
     ? Number(settings.previousMonthlyFee)
-    : 6000;
-  const feeEffectiveMonth = settings?.feeEffectiveMonth || '2026-11';
+    : 5500;
+  const feeEffectiveMonth = settings?.feeEffectiveMonth || '2026-05';
 
   const todayStr = new Date().toISOString().split('T')[0];
   const [createdStudentForRoom, setCreatedStudentForRoom] = useState<{ id: string; name: string } | null>(null);
@@ -882,10 +988,10 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc, onOpe
   const [form, setForm] = useState(
     student
       ? {
-          ...EMPTY_FORM,
-          ...student,
-          dateOfJoining: student.dateOfJoining ? student.dateOfJoining.split('T')[0] : todayStr
-        }
+        ...EMPTY_FORM,
+        ...student,
+        dateOfJoining: student.dateOfJoining ? student.dateOfJoining.split('T')[0] : todayStr
+      }
       : { ...EMPTY_FORM, dateOfJoining: todayStr }
   );
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -955,8 +1061,8 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc, onOpe
     const parsedDue = feeChoice === 'custom_due'
       ? Math.max(0, Math.round(Number(customDueAmount) || 0))
       : feeChoice === 'months_due' && latestDueMonth
-      ? currentDueFee
-      : 0;
+        ? currentDueFee
+        : 0;
     const parsedAdvance = Math.max(0, Math.round(Number(advanceHeldInput) || 0));
 
     return {
@@ -1102,9 +1208,9 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc, onOpe
       const url = student ? `/api/students/${student.dbId || student.id}` : '/api/students';
       const payload: any = {
         ...form,
-        branch: 'General',
-        year: '1st Year',
-        state: 'Hyderabad',
+        branch: form.branch || 'General',
+        year: form.year || '1st Year',
+        state: form.state || 'Hyderabad',
         dateOfJoining: form.dateOfJoining || todayStr,
         securityDeposit: preview.parsedAdvance
       };
@@ -1168,31 +1274,31 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc, onOpe
         style={
           isMobile
             ? {
-                padding: '18px 16px 24px',
-                width: '100%',
-                maxHeight: '88dvh',
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'hidden',
-                overscrollBehavior: 'contain',
-                touchAction: 'pan-y'
-              }
+              padding: '18px 16px 24px',
+              width: '100%',
+              maxHeight: '88dvh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              overscrollBehavior: 'contain',
+              touchAction: 'pan-y'
+            }
             : {
-                width: '100%',
-                maxWidth: '560px',
-                maxHeight: 'calc(100dvh - 3rem)',
-                padding: '1.75rem',
-                position: 'relative',
-                border: '1px solid var(--border-light)',
-                boxShadow: 'var(--modal-shadow)',
-                background: 'var(--modal-bg)',
-                backdropFilter: 'blur(20px)',
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'hidden',
-                overscrollBehavior: 'contain',
-                touchAction: 'pan-y'
-              }
+              width: '100%',
+              maxWidth: '560px',
+              maxHeight: 'calc(100dvh - 3rem)',
+              padding: '1.75rem',
+              position: 'relative',
+              border: '1px solid var(--border-light)',
+              boxShadow: 'var(--modal-shadow)',
+              background: 'var(--modal-bg)',
+              backdropFilter: 'blur(20px)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              overscrollBehavior: 'contain',
+              touchAction: 'pan-y'
+            }
         }
         onClick={e => e.stopPropagation()}
       >
@@ -1237,300 +1343,146 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc, onOpe
             />
           </div>
         ) : (
-        /* Scrollable Form Body */
-        <form
-          onSubmit={handleSubmit}
-          noValidate
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1rem',
-            overflowY: 'auto',
-            WebkitOverflowScrolling: 'touch',
-            touchAction: 'pan-y',
-            overscrollBehavior: 'contain',
-            flex: 1,
-            minHeight: 0,
-            paddingRight: '4px'
-          }}
-        >
-          {/* Full Name */}
-          <F label="Full Name *" error={getFieldError('name')}>
-            <input
-              required
-              className={`custom-input ${getFieldError('name') ? 'input-error' : ''}`}
-              value={form.name}
-              onChange={e => f('name', e.target.value)}
-              onBlur={() => handleFieldBlur('name')}
-              placeholder="Student's full name"
-              autoFocus={!isMobile}
-            />
-          </F>
-
-          {/* Student Phone & Parent Phone */}
-          <div className="responsive-grid-2" style={{ gap: '0.85rem' }}>
-            <F label="Phone Number (No) *" error={getFieldError('phone')} hint="10-digit mobile">
-              <input
-                required
-                type="tel"
-                className={`custom-input ${getFieldError('phone') ? 'input-error' : ''}`}
-                value={form.phone}
-                onChange={e => f('phone', e.target.value.replace(/\D/g, '').slice(0, 10))}
-                onBlur={() => handleFieldBlur('phone')}
-                placeholder="Student 10-digit mobile"
-                maxLength={10}
-              />
-            </F>
-
-            <F label="Parent Phone (Parent No) *" error={getFieldError('parentPhone')} hint="10-digit mobile">
-              <input
-                required
-                type="tel"
-                className={`custom-input ${getFieldError('parentPhone') ? 'input-error' : ''}`}
-                value={form.parentPhone}
-                onChange={e => f('parentPhone', e.target.value.replace(/\D/g, '').slice(0, 10))}
-                onBlur={() => handleFieldBlur('parentPhone')}
-                placeholder="Parent 10-digit mobile"
-                maxLength={10}
-              />
-            </F>
-          </div>
-
-          {/* Email Address, Parent Email & Academic / Course */}
-          <div className="responsive-grid-2" style={{ gap: '0.85rem' }}>
-            <F label="Student Email *" error={getFieldError('email')}>
-              <input
-                required
-                type="email"
-                className={`custom-input ${getFieldError('email') ? 'input-error' : ''}`}
-                value={form.email}
-                onChange={e => f('email', e.target.value)}
-                onBlur={() => handleFieldBlur('email')}
-                placeholder="student@domain.com"
-              />
-            </F>
-
-            <F label="Parent Email (Optional)" hint="For Telugu fee reminders">
-              <input
-                type="email"
-                className="custom-input"
-                value={form.parentEmail || ''}
-                onChange={e => f('parentEmail', e.target.value)}
-                placeholder="parent@domain.com"
-              />
-            </F>
-
-            <F label="Academic / Course *" error={getFieldError('course')}>
-              <select
-                required
-                className="custom-input"
-                value={form.course}
-                onChange={e => f('course', e.target.value)}
-              >
-                {COURSES.map(c => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </F>
-
-            <F label="Joining Date *" error={getFieldError('dateOfJoining')}>
-              <input
-                required
-                type="date"
-                className={`custom-input ${getFieldError('dateOfJoining') ? 'input-error' : ''}`}
-                value={form.dateOfJoining}
-                onChange={e => f('dateOfJoining', e.target.value)}
-                onBlur={() => handleFieldBlur('dateOfJoining')}
-              />
-              {!getFieldError('dateOfJoining') && (
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 4 }}>
-                  Monthly bill day: <strong>{preview.dueDayLabel}</strong>
-                </div>
-              )}
-            </F>
-          </div>
-
-          {/* Unified 2-Step Fee & Advance Setup (Always visible — works for New, Old & Any Combo) */}
-          {student ? (
-            <div style={{
-              background: 'rgba(128,128,128,0.06)',
-              border: '1px solid var(--border-light)',
-              borderRadius: 14,
-              padding: '14px',
+          /* Scrollable Form Body */
+          <form
+            onSubmit={handleSubmit}
+            noValidate
+            style={{
               display: 'flex',
               flexDirection: 'column',
-              gap: '10px'
-            }}>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-main)' }}>Advance Held (₹)</div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Held until 1-month vacate notice, or adjustable anytime from Pay.</div>
-              </div>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                {[0, 2000, 5000, 10000].map(amt => {
-                  const active = preview.parsedAdvance === amt;
-                  return (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => setAdvanceHeldInput(amt === 0 ? '' : String(amt))}
-                      style={{
-                        padding: '6px 11px',
-                        borderRadius: 8,
-                        fontSize: '0.76rem',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        border: active ? '1.5px solid var(--success)' : '1px solid var(--border-dim)',
-                        background: active ? 'var(--success)' : 'rgba(128,128,128,0.08)',
-                        color: active ? '#ffffff' : 'var(--text-main)'
-                      }}
-                    >
-                      {amt === 0 ? 'None (₹0)' : `₹${amt.toLocaleString('en-IN')}`}
-                    </button>
-                  );
-                })}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--success)' }}>₹</span>
+              gap: '1rem',
+              overflowY: 'auto',
+              WebkitOverflowScrolling: 'touch',
+              touchAction: 'pan-y',
+              overscrollBehavior: 'contain',
+              flex: 1,
+              minHeight: 0,
+              paddingRight: '4px'
+            }}
+          >
+            {/* Full Name */}
+            <F label="Full Name *" error={getFieldError('name')}>
+              <input
+                required
+                className={`custom-input ${getFieldError('name') ? 'input-error' : ''}`}
+                value={form.name}
+                onChange={e => f('name', e.target.value)}
+                onBlur={() => handleFieldBlur('name')}
+                placeholder="Student's full name"
+                autoFocus={!isMobile}
+              />
+            </F>
+
+            {/* Student Phone & Parent Phone */}
+            <div className="responsive-grid-2" style={{ gap: '0.85rem' }}>
+              <F label="Phone Number (No) *" error={getFieldError('phone')} hint="10-digit mobile">
                 <input
-                  type="number"
-                  min={0}
-                  className="custom-input"
-                  value={advanceHeldInput}
-                  onChange={e => setAdvanceHeldInput(e.target.value)}
-                  placeholder="Enter advance amount (e.g. 5000)"
-                  style={{ flex: 1 }}
+                  required
+                  type="tel"
+                  className={`custom-input ${getFieldError('phone') ? 'input-error' : ''}`}
+                  value={form.phone}
+                  onChange={e => f('phone', e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  onBlur={() => handleFieldBlur('phone')}
+                  placeholder="Student 10-digit mobile"
+                  maxLength={10}
                 />
-              </div>
+              </F>
+
+              <F label="Parent Phone (Parent No) *" error={getFieldError('parentPhone')} hint="10-digit mobile">
+                <input
+                  required
+                  type="tel"
+                  className={`custom-input ${getFieldError('parentPhone') ? 'input-error' : ''}`}
+                  value={form.parentPhone}
+                  onChange={e => f('parentPhone', e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  onBlur={() => handleFieldBlur('parentPhone')}
+                  placeholder="Parent 10-digit mobile"
+                  maxLength={10}
+                />
+              </F>
             </div>
-          ) : (
-            <div style={{
-              background: 'rgba(128,128,128,0.06)',
-              border: '1px solid var(--border-light)',
-              borderRadius: 14,
-              padding: '14px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '12px'
-            }}>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}>
-                  1. Fee Due Till Today
-                </div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                  {isPastJoiningDate
-                    ? 'Old resident: defaults to Paid (₹0) so settled past months are not charged.'
-                    : 'Choose starting rent status — tap Paid (₹0) if already collected today.'}
-                </div>
-              </div>
 
-              {/* Step 1: 3 High-Contrast Simple Buttons */}
-              <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)', gap: '8px' }}>
-                {[
-                  { id: 'cleared' as const, title: '✓ Paid (₹0)', sub: 'No fee due now' },
-                  { id: 'months_due' as const, title: 'This Month Due', sub: `₹${preview.currentDueFee.toLocaleString('en-IN')}` },
-                  { id: 'custom_due' as const, title: 'Other Amount (₹)', sub: '2k / 5k / 10k / custom' },
-                ].map(opt => {
-                  const active = feeChoice === opt.id;
-                  const disabled = opt.id === 'months_due' && !preview.latestDueMonth;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => setFeeChoice(opt.id)}
-                      style={{
-                        padding: '10px 12px',
-                        borderRadius: 10,
-                        border: active ? '2px solid var(--primary)' : '1px solid var(--border-dim)',
-                        background: active ? 'var(--primary)' : 'rgba(128,128,128,0.08)',
-                        color: disabled ? 'var(--text-muted)' : (active ? '#ffffff' : 'var(--text-main)'),
-                        opacity: disabled ? 0.45 : 1,
-                        cursor: disabled ? 'not-allowed' : 'pointer',
-                        textAlign: 'left',
-                        transition: 'all 0.15s'
-                      }}
-                    >
-                      <div style={{ fontSize: '0.8rem', fontWeight: 800 }}>{opt.title}</div>
-                      <div style={{ fontSize: '0.69rem', color: active ? 'rgba(255,255,255,0.92)' : 'var(--text-muted)', marginTop: 2 }}>{opt.sub}</div>
-                    </button>
-                  );
-                })}
-              </div>
+            {/* Email Address, Parent Email & Academic / Course */}
+            <div className="responsive-grid-2" style={{ gap: '0.85rem' }}>
+              <F label="Student Email *" error={getFieldError('email')}>
+                <input
+                  required
+                  type="email"
+                  className={`custom-input ${getFieldError('email') ? 'input-error' : ''}`}
+                  value={form.email}
+                  onChange={e => f('email', e.target.value)}
+                  onBlur={() => handleFieldBlur('email')}
+                  placeholder="student@domain.com"
+                />
+              </F>
 
-              {/* Quick Chips + Manual Input for Other Due Amount */}
-              {feeChoice === 'custom_due' && (
-                <div style={{ background: 'rgba(128,128,128,0.06)', border: '1px solid var(--border-dim)', padding: '10px 12px', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-main)' }}>
-                    Enter or tap pending due amount (₹):
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    {[2000, 5000, 10000].map(amt => {
-                      const chipActive = preview.parsedDue === amt;
-                      return (
-                        <button
-                          key={amt}
-                          type="button"
-                          onClick={() => setCustomDueAmount(String(amt))}
-                          style={{
-                            padding: '5px 11px',
-                            borderRadius: 8,
-                            fontSize: '0.75rem',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            border: chipActive ? '1.5px solid var(--primary)' : '1px solid var(--border-dim)',
-                            background: chipActive ? 'var(--primary)' : 'rgba(128,128,128,0.08)',
-                            color: chipActive ? '#ffffff' : 'var(--text-main)'
-                          }}
-                        >
-                          ₹{amt.toLocaleString('en-IN')}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--primary)' }}>₹</span>
-                    <input
-                      type="number"
-                      min={1}
-                      className="custom-input"
-                      value={customDueAmount}
-                      onChange={e => setCustomDueAmount(e.target.value)}
-                      placeholder="Type exact ₹ due (e.g. 3500)"
-                      style={{ flex: 1 }}
-                    />
-                  </div>
-                </div>
-              )}
+              <F label="Academic / Course *" error={getFieldError('course')}>
+                <select
+                  required
+                  className="custom-input"
+                  value={form.course}
+                  onChange={e => f('course', e.target.value)}
+                >
+                  {form.course && !COURSES.includes(form.course) && (
+                    <option value={form.course}>{form.course}</option>
+                  )}
+                  {COURSES.map(c => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </F>
 
-              {/* Step 2: Independent Advance Held Combo (Always visible with Paid / Due / Custom) */}
-              <div style={{ borderTop: '1px dashed var(--border-dim)', paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <F label="Joining Date *" error={getFieldError('dateOfJoining')}>
+                <input
+                  required
+                  type="date"
+                  className={`custom-input ${getFieldError('dateOfJoining') ? 'input-error' : ''}`}
+                  value={form.dateOfJoining}
+                  onChange={e => f('dateOfJoining', e.target.value)}
+                  onBlur={() => handleFieldBlur('dateOfJoining')}
+                />
+                {!getFieldError('dateOfJoining') && (
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                    Monthly bill day: <strong>{preview.dueDayLabel}</strong>
+                  </div>
+                )}
+              </F>
+            </div>
+
+            {/* Unified 2-Step Fee & Advance Setup (Always visible — works for New, Old & Any Combo) */}
+            {student ? (
+              <div style={{
+                background: 'rgba(128,128,128,0.06)',
+                border: '1px solid var(--border-light)',
+                borderRadius: 14,
+                padding: '14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px'
+              }}>
                 <div>
-                  <div style={{ fontWeight: 700, fontSize: '0.86rem', color: 'var(--text-main)' }}>
-                    2. Advance Paid / Held (₹) <span style={{ fontWeight: 500, fontSize: '0.72rem', color: 'var(--text-muted)' }}>(Optional)</span>
-                  </div>
-                  <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', marginTop: 1 }}>
-                    Normally held until 1-month vacate notice — works with Paid, Due, or Custom.
-                  </div>
+                  <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-main)' }}>Advance Held (₹)</div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Held until 1-month vacate notice, or adjustable anytime from Pay.</div>
                 </div>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   {[0, 2000, 5000, 10000].map(amt => {
-                    const chipActive = preview.parsedAdvance === amt;
+                    const active = preview.parsedAdvance === amt;
                     return (
                       <button
                         key={amt}
                         type="button"
                         onClick={() => setAdvanceHeldInput(amt === 0 ? '' : String(amt))}
                         style={{
-                          padding: '5px 11px',
+                          padding: '6px 11px',
                           borderRadius: 8,
-                          fontSize: '0.75rem',
+                          fontSize: '0.76rem',
                           fontWeight: 700,
                           cursor: 'pointer',
-                          border: chipActive ? '1.5px solid var(--success)' : '1px solid var(--border-dim)',
-                          background: chipActive ? 'var(--success)' : 'rgba(128,128,128,0.08)',
-                          color: chipActive ? '#ffffff' : 'var(--text-main)'
+                          border: active ? '1.5px solid var(--success)' : '1px solid var(--border-dim)',
+                          background: active ? 'var(--success)' : 'rgba(128,128,128,0.08)',
+                          color: active ? '#ffffff' : 'var(--text-main)'
                         }}
                       >
                         {amt === 0 ? 'None (₹0)' : `₹${amt.toLocaleString('en-IN')}`}
@@ -1546,218 +1498,365 @@ function AdmissionForm({ student, onClose, onSave, isMobile, onPreviewDoc, onOpe
                     className="custom-input"
                     value={advanceHeldInput}
                     onChange={e => setAdvanceHeldInput(e.target.value)}
-                    placeholder="Or type any advance amount (e.g. 5000)"
+                    placeholder="Enter advance amount (e.g. 5000)"
                     style={{ flex: 1 }}
                   />
                 </div>
               </div>
-
-              {/* Clean Theme-Adaptive Summary Strip */}
+            ) : (
               <div style={{
-                background: 'rgba(128,128,128,0.08)',
-                borderRadius: 10,
-                padding: '9px 12px',
-                fontSize: '0.76rem',
-                lineHeight: 1.55,
-                color: 'var(--text-main)',
-                borderLeft: `3px solid ${preview.parsedDue > 0 ? 'var(--primary)' : 'var(--success)'}`
+                background: 'rgba(128,128,128,0.06)',
+                border: '1px solid var(--border-light)',
+                borderRadius: 14,
+                padding: '14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px'
               }}>
                 <div>
-                  <strong>Due Now:</strong>{' '}
-                  <span style={{ fontWeight: 800, color: preview.parsedDue > 0 ? 'var(--primary)' : 'var(--success)' }}>
-                    ₹{preview.parsedDue.toLocaleString('en-IN')}
-                  </span>
-                  {' · '}
-                  <strong>Advance Held:</strong>{' '}
-                  <span style={{ fontWeight: 800, color: 'var(--success)' }}>
-                    ₹{preview.parsedAdvance.toLocaleString('en-IN')}
-                  </span>
+                  <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}>
+                    1. Fee Due Till Today
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                    {isPastJoiningDate
+                      ? 'Old resident: defaults to Paid (₹0) so settled past months are not charged.'
+                      : 'Choose starting rent status — tap Paid (₹0) if already collected today.'}
+                  </div>
                 </div>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>
-                  Next monthly fee (₹{preview.nextMonthFee.toLocaleString('en-IN')}) starts on <strong>{preview.nextDueDateLabel}</strong>
-                </div>
-              </div>
-            </div>
-          )}
 
-          {/* Optional Profile Photo & Identity Document Uploads (Neon Postgres Buckets) */}
-          <div className="responsive-grid-2" style={{ gap: '0.85rem' }}>
-            {[
-              {
-                key: 'photoUrl' as const,
-                fieldLabel: 'Student Photo (Optional)',
-                attachedLabel: 'Student Photo Attached',
-                emptyLabel: 'Upload Student Photo',
-                toastLabel: 'Student photo'
-              },
-              {
-                key: 'aadharCardUrl' as const,
-                fieldLabel: 'Aadhaar Card Photo (Optional)',
-                attachedLabel: 'Aadhaar Photo Attached',
-                emptyLabel: 'Upload Aadhaar Photo',
-                toastLabel: 'Aadhaar photo'
-              },
-              {
-                key: 'studentIdCardUrl' as const,
-                fieldLabel: 'Student ID Card Photo (Optional)',
-                attachedLabel: 'Student ID Card Attached',
-                emptyLabel: 'Upload Student ID Card',
-                toastLabel: 'Student ID card'
-              }
-            ].map(doc => {
-              const docUrl = form[doc.key];
-              const isUploading = Boolean(uploadingDocs[doc.key]);
-              return (
-                <F key={doc.key} label={doc.fieldLabel}>
-                  <div style={{
-                    background: 'rgba(128,128,128,0.04)',
-                    border: '1px dashed var(--border-light)',
-                    borderRadius: 14,
-                    padding: '12px 14px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '12px'
-                  }}>
-                    {docUrl ? (
-                      <div style={{ position: 'relative', flexShrink: 0 }}>
-                        {docUrl.toLowerCase().endsWith('.pdf') || docUrl.startsWith('data:application/pdf') ? (
-                          <div
-                            onClick={() => onPreviewDoc(docUrl)}
-                            title="Click to inspect PDF"
+                {/* Step 1: 3 High-Contrast Simple Buttons */}
+                <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)', gap: '8px' }}>
+                  {[
+                    { id: 'cleared' as const, title: '✓ Paid (₹0)', sub: 'No fee due now' },
+                    { id: 'months_due' as const, title: 'This Month Due', sub: `₹${preview.currentDueFee.toLocaleString('en-IN')}` },
+                    { id: 'custom_due' as const, title: 'Other Amount (₹)', sub: '2k / 5k / 10k / custom' },
+                  ].map(opt => {
+                    const active = feeChoice === opt.id;
+                    const disabled = opt.id === 'months_due' && !preview.latestDueMonth;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setFeeChoice(opt.id)}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          border: active ? '2px solid var(--primary)' : '1px solid var(--border-dim)',
+                          background: active ? 'var(--primary)' : 'rgba(128,128,128,0.08)',
+                          color: disabled ? 'var(--text-muted)' : (active ? '#ffffff' : 'var(--text-main)'),
+                          opacity: disabled ? 0.45 : 1,
+                          cursor: disabled ? 'not-allowed' : 'pointer',
+                          textAlign: 'left',
+                          transition: 'all 0.15s'
+                        }}
+                      >
+                        <div style={{ fontSize: '0.8rem', fontWeight: 800 }}>{opt.title}</div>
+                        <div style={{ fontSize: '0.69rem', color: active ? 'rgba(255,255,255,0.92)' : 'var(--text-muted)', marginTop: 2 }}>{opt.sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Quick Chips + Manual Input for Other Due Amount */}
+                {feeChoice === 'custom_due' && (
+                  <div style={{ background: 'rgba(128,128,128,0.06)', border: '1px solid var(--border-dim)', padding: '10px 12px', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                      Enter or tap pending due amount (₹):
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {[2000, 5000, 10000].map(amt => {
+                        const chipActive = preview.parsedDue === amt;
+                        return (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => setCustomDueAmount(String(amt))}
                             style={{
-                              width: 56,
-                              height: 56,
-                              borderRadius: 10,
-                              border: '2px solid var(--primary)',
-                              background: 'rgba(249,115,22,0.12)',
-                              color: 'var(--primary)',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: 2,
+                              padding: '5px 11px',
+                              borderRadius: 8,
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
                               cursor: 'pointer',
-                              fontSize: '0.62rem',
-                              fontWeight: 800
+                              border: chipActive ? '1.5px solid var(--primary)' : '1px solid var(--border-dim)',
+                              background: chipActive ? 'var(--primary)' : 'rgba(128,128,128,0.08)',
+                              color: chipActive ? '#ffffff' : 'var(--text-main)'
                             }}
                           >
-                            <FileText size={20} />
-                            <span>PDF</span>
-                          </div>
-                        ) : (
-                          <img
-                            src={docUrl}
-                            alt={`${doc.toastLabel} preview`}
-                            onClick={() => onPreviewDoc(docUrl)}
-                            title="Click to inspect photo"
-                            style={{
-                              width: 56,
-                              height: 56,
-                              borderRadius: 10,
-                              objectFit: 'cover',
-                              border: '2px solid var(--primary)',
-                              cursor: 'pointer'
-                            }}
-                          />
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => f(doc.key, '')}
-                          style={{
-                            position: 'absolute',
-                            top: -6,
-                            right: -6,
-                            background: 'var(--danger)',
-                            color: '#fff',
-                            border: 'none',
-                            borderRadius: '50%',
-                            width: 20,
-                            height: 20,
-                            cursor: 'pointer',
-                            fontSize: 12,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                          }}
-                          title={`Remove ${doc.toastLabel}`}
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{
-                        width: 46,
-                        height: 46,
-                        borderRadius: 12,
-                        background: 'rgba(249,115,22,0.12)',
-                        border: '1px solid rgba(249,115,22,0.3)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: 'var(--primary)',
-                        flexShrink: 0
-                      }}>
-                        <Camera size={22} />
-                      </div>
-                    )}
-
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--text-main)', marginBottom: 2 }}>
-                        {docUrl ? doc.attachedLabel : doc.emptyLabel}
-                      </div>
-                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginBottom: 8 }}>
-                        JPG, PNG, WebP or PDF (under 12MB)
-                      </div>
-                      <label style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '5px 12px',
-                        background: 'rgba(249,115,22,0.15)',
-                        border: '1px solid rgba(249,115,22,0.4)',
-                        borderRadius: 8,
-                        color: 'var(--primary)',
-                        fontSize: '0.74rem',
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}>
-                        <Upload size={13} />
-                        <span>{isUploading ? 'Uploading…' : docUrl ? 'Change File' : 'Select Photo File'}</span>
-                        <input
-                          type="file"
-                          accept="image/*,application/pdf"
-                          onChange={e => handleFileUpload(doc.key, doc.toastLabel, e)}
-                          style={{ display: 'none' }}
-                          disabled={isUploading}
-                        />
-                      </label>
+                            ₹{amt.toLocaleString('en-IN')}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--primary)' }}>₹</span>
+                      <input
+                        type="number"
+                        min={1}
+                        className="custom-input"
+                        value={customDueAmount}
+                        onChange={e => setCustomDueAmount(e.target.value)}
+                        placeholder="Type exact ₹ due (e.g. 3500)"
+                        style={{ flex: 1 }}
+                      />
                     </div>
                   </div>
-                </F>
-              );
-            })}
-          </div>
+                )}
 
-          {/* Action Buttons */}
-          <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem', flexShrink: 0 }}>
-            <button
-              type="button"
-              className="ghost-btn"
-              style={{ flex: 1, minHeight: 42, justifyContent: 'center' }}
-              onClick={onClose}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="primary-btn"
-              style={{ flex: 1.5, minHeight: 42, justifyContent: 'center' }}
-              disabled={saving || Object.values(uploadingDocs).some(Boolean)}
-            >
-              {saving ? 'Saving…' : student ? '✓ Update Student' : 'Next: Allocate Room →'}
-            </button>
-          </div>
-        </form>
+                {/* Step 2: Independent Advance Held Combo (Always visible with Paid / Due / Custom) */}
+                <div style={{ borderTop: '1px dashed var(--border-dim)', paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.86rem', color: 'var(--text-main)' }}>
+                      2. Advance Paid / Held (₹) <span style={{ fontWeight: 500, fontSize: '0.72rem', color: 'var(--text-muted)' }}>(Optional)</span>
+                    </div>
+                    <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', marginTop: 1 }}>
+                      Normally held until 1-month vacate notice — works with Paid, Due, or Custom.
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    {[0, 2000, 5000, 10000].map(amt => {
+                      const chipActive = preview.parsedAdvance === amt;
+                      return (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() => setAdvanceHeldInput(amt === 0 ? '' : String(amt))}
+                          style={{
+                            padding: '5px 11px',
+                            borderRadius: 8,
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            border: chipActive ? '1.5px solid var(--success)' : '1px solid var(--border-dim)',
+                            background: chipActive ? 'var(--success)' : 'rgba(128,128,128,0.08)',
+                            color: chipActive ? '#ffffff' : 'var(--text-main)'
+                          }}
+                        >
+                          {amt === 0 ? 'None (₹0)' : `₹${amt.toLocaleString('en-IN')}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--success)' }}>₹</span>
+                    <input
+                      type="number"
+                      min={0}
+                      className="custom-input"
+                      value={advanceHeldInput}
+                      onChange={e => setAdvanceHeldInput(e.target.value)}
+                      placeholder="Or type any advance amount (e.g. 5000)"
+                      style={{ flex: 1 }}
+                    />
+                  </div>
+                </div>
+
+                {/* Clean Theme-Adaptive Summary Strip */}
+                <div style={{
+                  background: 'rgba(128,128,128,0.08)',
+                  borderRadius: 10,
+                  padding: '9px 12px',
+                  fontSize: '0.76rem',
+                  lineHeight: 1.55,
+                  color: 'var(--text-main)',
+                  borderLeft: `3px solid ${preview.parsedDue > 0 ? 'var(--primary)' : 'var(--success)'}`
+                }}>
+                  <div>
+                    <strong>Due Now:</strong>{' '}
+                    <span style={{ fontWeight: 800, color: preview.parsedDue > 0 ? 'var(--primary)' : 'var(--success)' }}>
+                      ₹{preview.parsedDue.toLocaleString('en-IN')}
+                    </span>
+                    {' · '}
+                    <strong>Advance Held:</strong>{' '}
+                    <span style={{ fontWeight: 800, color: 'var(--success)' }}>
+                      ₹{preview.parsedAdvance.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                    Next monthly fee (₹{preview.nextMonthFee.toLocaleString('en-IN')}) starts on <strong>{preview.nextDueDateLabel}</strong>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Optional Profile Photo & Identity Document Uploads (Neon Postgres Buckets) */}
+            <div className="responsive-grid-2" style={{ gap: '0.85rem' }}>
+              {[
+                {
+                  key: 'photoUrl' as const,
+                  fieldLabel: 'Student Photo (Optional)',
+                  attachedLabel: 'Student Photo Attached',
+                  emptyLabel: 'Upload Student Photo',
+                  toastLabel: 'Student photo'
+                },
+                {
+                  key: 'aadharCardUrl' as const,
+                  fieldLabel: 'Aadhaar Card Photo (Optional)',
+                  attachedLabel: 'Aadhaar Photo Attached',
+                  emptyLabel: 'Upload Aadhaar Photo',
+                  toastLabel: 'Aadhaar photo'
+                },
+                {
+                  key: 'studentIdCardUrl' as const,
+                  fieldLabel: 'Student ID Card Photo (Optional)',
+                  attachedLabel: 'Student ID Card Attached',
+                  emptyLabel: 'Upload Student ID Card',
+                  toastLabel: 'Student ID card'
+                }
+              ].map(doc => {
+                const docUrl = form[doc.key];
+                const isUploading = Boolean(uploadingDocs[doc.key]);
+                return (
+                  <F key={doc.key} label={doc.fieldLabel}>
+                    <div style={{
+                      background: 'rgba(128,128,128,0.04)',
+                      border: '1px dashed var(--border-light)',
+                      borderRadius: 14,
+                      padding: '12px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '12px'
+                    }}>
+                      {docUrl ? (
+                        <div style={{ position: 'relative', flexShrink: 0 }}>
+                          {docUrl.toLowerCase().endsWith('.pdf') || docUrl.startsWith('data:application/pdf') ? (
+                            <div
+                              onClick={() => onPreviewDoc(docUrl)}
+                              title="Click to inspect PDF"
+                              style={{
+                                width: 56,
+                                height: 56,
+                                borderRadius: 10,
+                                border: '2px solid var(--primary)',
+                                background: 'rgba(249,115,22,0.12)',
+                                color: 'var(--primary)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 2,
+                                cursor: 'pointer',
+                                fontSize: '0.62rem',
+                                fontWeight: 800
+                              }}
+                            >
+                              <FileText size={20} />
+                              <span>PDF</span>
+                            </div>
+                          ) : (
+                            <img
+                              src={docUrl}
+                              alt={`${doc.toastLabel} preview`}
+                              onClick={() => onPreviewDoc(docUrl)}
+                              title="Click to inspect photo"
+                              style={{
+                                width: 56,
+                                height: 56,
+                                borderRadius: 10,
+                                objectFit: 'cover',
+                                border: '2px solid var(--primary)',
+                                cursor: 'pointer'
+                              }}
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => f(doc.key, '')}
+                            style={{
+                              position: 'absolute',
+                              top: -6,
+                              right: -6,
+                              background: 'var(--danger)',
+                              color: '#fff',
+                              border: 'none',
+                              borderRadius: '50%',
+                              width: 20,
+                              height: 20,
+                              cursor: 'pointer',
+                              fontSize: 12,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center'
+                            }}
+                            title={`Remove ${doc.toastLabel}`}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ) : (
+                        <div style={{
+                          width: 46,
+                          height: 46,
+                          borderRadius: 12,
+                          background: 'rgba(249,115,22,0.12)',
+                          border: '1px solid rgba(249,115,22,0.3)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          color: 'var(--primary)',
+                          flexShrink: 0
+                        }}>
+                          <Camera size={22} />
+                        </div>
+                      )}
+
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--text-main)', marginBottom: 2 }}>
+                          {docUrl ? doc.attachedLabel : doc.emptyLabel}
+                        </div>
+                        <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginBottom: 8 }}>
+                          JPG, PNG, WebP or PDF (under 12MB)
+                        </div>
+                        <label style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '5px 12px',
+                          background: 'rgba(249,115,22,0.15)',
+                          border: '1px solid rgba(249,115,22,0.4)',
+                          borderRadius: 8,
+                          color: 'var(--primary)',
+                          fontSize: '0.74rem',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}>
+                          <Upload size={13} />
+                          <span>{isUploading ? 'Uploading…' : docUrl ? 'Change File' : 'Select Photo File'}</span>
+                          <input
+                            type="file"
+                            accept="image/*,application/pdf"
+                            onChange={e => handleFileUpload(doc.key, doc.toastLabel, e)}
+                            style={{ display: 'none' }}
+                            disabled={isUploading}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </F>
+                );
+              })}
+            </div>
+
+            {/* Action Buttons */}
+            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem', flexShrink: 0 }}>
+              <button
+                type="button"
+                className="ghost-btn"
+                style={{ flex: 1, minHeight: 42, justifyContent: 'center' }}
+                onClick={onClose}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="primary-btn"
+                style={{ flex: 1.5, minHeight: 42, justifyContent: 'center' }}
+                disabled={saving || Object.values(uploadingDocs).some(Boolean)}
+              >
+                {saving ? 'Saving…' : student ? '✓ Update Student' : 'Next: Allocate Room →'}
+              </button>
+            </div>
+          </form>
         )}
       </div>
     </div>
@@ -2023,7 +2122,7 @@ export default function Students() {
           marginBottom: '1rem',
           width: isMobile ? '100%' : 'fit-content'
         }}>
-          <button 
+          <button
             type="button"
             onClick={() => setResidentTab('active')}
             style={{
@@ -2045,7 +2144,7 @@ export default function Students() {
           >
             <UserCheck size={14} /> Active Residents ({activeCount})
           </button>
-          <button 
+          <button
             type="button"
             onClick={() => setResidentTab('vacated')}
             style={{
@@ -2121,253 +2220,253 @@ export default function Students() {
         </div>
 
         <div className="table-container hide-on-mobile">
-        <div className="table-responsive">
-          <table className="custom-table" style={{ width: '100%' }}>
-            <thead>
-              <tr>
-                <th>Student</th>
-                <th>Course · Branch</th>
-                <th>Room / Status</th>
-                <th>Fee Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={5} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>Loading…</td></tr>
-              ) : filtered.length === 0 ? (
-                <tr><td colSpan={5} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No {residentTab === 'vacated' ? 'vacated' : 'active'} students found</td></tr>
-              ) : filtered.map(student => (
-                <tr key={student.dbId} style={{ animation: 'slideInUp 0.3s ease-out' }}>
-                  <td data-label="Student">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      {student.photoUrl ? (
-                        <img src={student.photoUrl} alt={student.name} className="avatar-small" style={{ objectFit: 'cover' }} />
-                      ) : (
-                        <div className="avatar-small">{student.name.charAt(0)}</div>
-                      )}
-                      <button className="student-name-btn" onClick={() => setViewingStudent(student)}>{student.name}</button>
-                      
-                      {/* Individual Reminder Trigger Button - FOR OVERDUE / ARREARS RESIDENTS */}
-                      {residentTab === 'active' && Boolean(student.feeStatus === 'Pending' || ((student.pendingMonthsCount ?? 0) > 0)) && (
+          <div className="table-responsive">
+            <table className="custom-table" style={{ width: '100%' }}>
+              <thead>
+                <tr>
+                  <th>Student</th>
+                  <th>Course · Branch</th>
+                  <th>Room / Status</th>
+                  <th>Fee Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr><td colSpan={5} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>Loading…</td></tr>
+                ) : filtered.length === 0 ? (
+                  <tr><td colSpan={5} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No {residentTab === 'vacated' ? 'vacated' : 'active'} students found</td></tr>
+                ) : filtered.map(student => (
+                  <tr key={student.dbId} style={{ animation: 'slideInUp 0.3s ease-out' }}>
+                    <td data-label="Student">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        {student.photoUrl ? (
+                          <img src={student.photoUrl} alt={student.name} className="avatar-small" style={{ objectFit: 'cover' }} />
+                        ) : (
+                          <div className="avatar-small">{student.name.charAt(0)}</div>
+                        )}
+                        <button className="student-name-btn" onClick={() => setViewingStudent(student)}>{student.name}</button>
+
+                        {/* Individual Reminder Trigger Button - FOR OVERDUE / ARREARS RESIDENTS */}
+                        {residentTab === 'active' && Boolean(student.feeStatus === 'Pending' || ((student.pendingMonthsCount ?? 0) > 0)) && (
+                          <button
+                            type="button"
+                            className="reminder-tag-btn"
+                            title={`Send Telugu Fee Reminder to ${student.name}'s parent`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSendIndividualReminder(student);
+                            }}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '3px 8px',
+                              borderRadius: '6px',
+                              background: 'rgba(249,115,22,0.1)',
+                              border: '1px solid rgba(249,115,22,0.3)',
+                              color: 'var(--primary)',
+                              fontSize: '0.72rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              transition: 'all 0.2s',
+                              marginLeft: 2,
+                              flexShrink: 0
+                            }}
+                            onMouseOver={(e) => e.currentTarget.style.background = 'rgba(249,115,22,0.22)'}
+                            onMouseOut={(e) => e.currentTarget.style.background = 'rgba(249,115,22,0.1)'}
+                          >
+                            <Send size={11} />
+                            <span>Remind</span>
+                          </button>
+                        )}
+
+                        {/* Notice Period Badge */}
+                        {student.isOnNotice && (
+                          <span
+                            title={`Vacating Hostel on ${student.noticeVacateDate ? new Date(student.noticeVacateDate).toLocaleDateString('en-IN') : 'Next Month'}${student.noticeReason ? `: ${student.noticeReason}` : ''}`}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '3px 8px', borderRadius: '6px', background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: '#ef4444', fontSize: '0.72rem', fontWeight: 600 }}
+                          >
+                            <Clock size={11} /> Notice ({student.noticeVacateDate ? new Date(student.noticeVacateDate).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }) : 'Next Month'})
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td data-label="Course · Branch">
+                      <div style={{ fontWeight: 500, fontSize: '0.875rem' }}>{student.course}</div>
+                      <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>{student.branch || '—'} · {student.year} Year</div>
+                    </td>
+                    <td data-label="Room / Status">
+                      {student.room !== 'Unallocated' ? (
+                        <div style={{ fontWeight: 500 }}>{student.room}</div>
+                      ) : residentTab === 'active' ? (
                         <button
                           type="button"
-                          className="reminder-tag-btn"
-                          title={`Send Telugu Fee Reminder to ${student.name}'s parent`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleSendIndividualReminder(student);
+                            setAllocatingStudent({ id: student.dbId, name: student.name });
                           }}
+                          title="Click to allocate room & bed"
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '4px',
                             padding: '3px 8px',
                             borderRadius: '6px',
-                            background: 'rgba(249,115,22,0.1)',
-                            border: '1px solid rgba(249,115,22,0.3)',
+                            background: 'rgba(249, 115, 22, 0.12)',
+                            border: '1px dashed rgba(249, 115, 22, 0.45)',
                             color: 'var(--primary)',
-                            fontSize: '0.72rem',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            transition: 'all 0.2s',
-                            marginLeft: 2,
-                            flexShrink: 0
+                            fontSize: '0.73rem',
+                            fontWeight: 700,
+                            cursor: 'pointer'
                           }}
-                          onMouseOver={(e) => e.currentTarget.style.background = 'rgba(249,115,22,0.22)'}
-                          onMouseOut={(e) => e.currentTarget.style.background = 'rgba(249,115,22,0.1)'}
                         >
-                          <Send size={11} />
-                          <span>Remind</span>
+                          <BedDouble size={12} /> Assign Room
                         </button>
-                      )}
-
-                      {/* Notice Period Badge */}
-                      {student.isOnNotice && (
-                        <span 
-                          title={`Vacating Hostel on ${student.noticeVacateDate ? new Date(student.noticeVacateDate).toLocaleDateString('en-IN') : 'Next Month'}${student.noticeReason ? `: ${student.noticeReason}` : ''}`}
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '3px 8px', borderRadius: '6px', background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: '#ef4444', fontSize: '0.72rem', fontWeight: 600 }}
-                        >
-                          <Clock size={11} /> Notice ({student.noticeVacateDate ? new Date(student.noticeVacateDate).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }) : 'Next Month'})
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td data-label="Course · Branch">
-                    <div style={{ fontWeight: 500, fontSize: '0.875rem' }}>{student.course}</div>
-                    <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>{student.branch || '—'} · {student.year} Year</div>
-                  </td>
-                  <td data-label="Room / Status">
-                    {student.room !== 'Unallocated' ? (
-                      <div style={{ fontWeight: 500 }}>{student.room}</div>
-                    ) : residentTab === 'active' ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setAllocatingStudent({ id: student.dbId, name: student.name });
-                        }}
-                        title="Click to allocate room & bed"
-                        style={{
+                      ) : (
+                        <span style={{
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '4px',
-                          padding: '3px 8px',
+                          padding: '2px 8px',
                           borderRadius: '6px',
-                          background: 'rgba(249, 115, 22, 0.12)',
-                          border: '1px dashed rgba(249, 115, 22, 0.45)',
-                          color: 'var(--primary)',
-                          fontSize: '0.73rem',
-                          fontWeight: 700,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <BedDouble size={12} /> Assign Room
-                      </button>
-                    ) : (
-                      <span style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        padding: '2px 8px',
-                        borderRadius: '6px',
-                        background: 'rgba(239, 68, 68, 0.12)',
-                        border: '1px solid rgba(239, 68, 68, 0.3)',
-                        color: '#ef4444',
-                        fontSize: '0.74rem',
-                        fontWeight: 700
-                      }}>
-                        Unallocated
-                      </span>
-                    )}
-                    {student.status === 'Vacated' && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 2 }}>
-                        <span style={{ fontSize: '0.7rem', color: '#ef4444', fontWeight: 600 }}>
-                          Vacated {student.vacatedAt ? `· ${student.vacatedAt}` : '/ Left'}
+                          background: 'rgba(239, 68, 68, 0.12)',
+                          border: '1px solid rgba(239, 68, 68, 0.3)',
+                          color: '#ef4444',
+                          fontSize: '0.74rem',
+                          fontWeight: 700
+                        }}>
+                          Unallocated
                         </span>
-                        {student.exitSettlement && (
-                          <span style={{ fontSize: '0.67rem', color: (student.exitSettlement.remainingDueAfter || 0) > 0 ? '#f87171' : '#4ade80', fontWeight: 600 }}>
-                            {student.exitSettlement.refundedAmount > 0
-                              ? `Refunded ₹${Number(student.exitSettlement.refundedAmount).toLocaleString('en-IN')}`
-                              : (student.exitSettlement.remainingDueAfter || 0) > 0
-                                ? `₹${Number(student.exitSettlement.remainingDueAfter).toLocaleString('en-IN')} Unsettled`
-                                : 'No-Dues Settled'}
+                      )}
+                      {student.status === 'Vacated' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 2 }}>
+                          <span style={{ fontSize: '0.7rem', color: '#ef4444', fontWeight: 600 }}>
+                            Vacated {student.vacatedAt ? `· ${student.vacatedAt}` : '/ Left'}
+                          </span>
+                          {student.exitSettlement && (
+                            <span style={{ fontSize: '0.67rem', color: (student.exitSettlement.remainingDueAfter || 0) > 0 ? '#f87171' : '#4ade80', fontWeight: 600 }}>
+                              {student.exitSettlement.refundedAmount > 0
+                                ? `Refunded ₹${Number(student.exitSettlement.refundedAmount).toLocaleString('en-IN')}`
+                                : (student.exitSettlement.remainingDueAfter || 0) > 0
+                                  ? `₹${Number(student.exitSettlement.remainingDueAfter).toLocaleString('en-IN')} Unsettled`
+                                  : 'No-Dues Settled'}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                    <td data-label="Fee Status">
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                        {(student.totalPendingAmount || 0) > 0 ? (
+                          <>
+                            <span className="status-badge badge-pending">
+                              ₹{student.totalPendingAmount.toLocaleString('en-IN')} Due
+                            </span>
+                            {(student.pendingMonthsCount || 0) > 1 && (
+                              <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#f87171', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.25)', padding: '2px 6px', borderRadius: 4, width: 'fit-content' }}>
+                                ⚡ {student.pendingMonthsCount} Mos Overdue
+                              </span>
+                            )}
+                          </>
+                        ) : student.feeStatus === 'Not Enrolled' ? (
+                          <span className="status-badge">
+                            Joined {student.joiningMonthLabel || 'Later'}
+                          </span>
+                        ) : student.feeStatus === 'Upcoming' ? (
+                          <span className="status-badge" style={{ background: 'rgba(56,189,248,0.12)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)' }}>
+                            Due {student.dueDayLabel || '10th'}
+                          </span>
+                        ) : (
+                          <span className="status-badge badge-paid">
+                            Paid
+                          </span>
+                        )}
+                        {(student.securityDeposit || 0) > 0 && (
+                          <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--success)', background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.28)', padding: '2px 6px', borderRadius: 4, width: 'fit-content' }}>
+                            Advance Held: ₹{Number(student.securityDeposit).toLocaleString('en-IN')}
+                          </span>
+                        )}
+                        {(student.advanceCredit || 0) > 0 && (
+                          <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--success)', background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.28)', padding: '2px 6px', borderRadius: 4, width: 'fit-content' }}>
+                            Rent Credit: ₹{Number(student.advanceCredit).toLocaleString('en-IN')}
                           </span>
                         )}
                       </div>
-                    )}
-                  </td>
-                  <td data-label="Fee Status">
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                      {(student.totalPendingAmount || 0) > 0 ? (
-                        <>
-                          <span className="status-badge badge-pending">
-                            ₹{student.totalPendingAmount.toLocaleString('en-IN')} Due
-                          </span>
-                          {(student.pendingMonthsCount || 0) > 1 && (
-                            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#f87171', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.25)', padding: '2px 6px', borderRadius: 4, width: 'fit-content' }}>
-                              ⚡ {student.pendingMonthsCount} Mos Overdue
-                            </span>
-                          )}
-                        </>
-                      ) : student.feeStatus === 'Not Enrolled' ? (
-                        <span className="status-badge">
-                          Joined {student.joiningMonthLabel || 'Later'}
-                        </span>
-                      ) : student.feeStatus === 'Upcoming' ? (
-                        <span className="status-badge" style={{ background: 'rgba(56,189,248,0.12)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)' }}>
-                          Due {student.dueDayLabel || '10th'}
-                        </span>
-                      ) : (
-                        <span className="status-badge badge-paid">
-                          Paid
-                        </span>
-                      )}
-                      {(student.securityDeposit || 0) > 0 && (
-                        <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--success)', background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.28)', padding: '2px 6px', borderRadius: 4, width: 'fit-content' }}>
-                          Advance Held: ₹{Number(student.securityDeposit).toLocaleString('en-IN')}
-                        </span>
-                      )}
-                      {(student.advanceCredit || 0) > 0 && (
-                        <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--success)', background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.28)', padding: '2px 6px', borderRadius: 4, width: 'fit-content' }}>
-                          Rent Credit: ₹{Number(student.advanceCredit).toLocaleString('en-IN')}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td data-label="Actions">
-                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                      {/* View Details Eye Icon Button */}
-                      <button 
-                        className="icon-btn-small" 
-                        title={`View Full Details for ${student.name}`}
-                        onClick={() => setViewingStudent(student)}
-                        style={{ color: 'var(--primary)' }}
-                      >
-                        <Eye size={16} />
-                      </button>
+                    </td>
+                    <td data-label="Actions">
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        {/* View Details Eye Icon Button */}
+                        <button
+                          className="icon-btn-small"
+                          title={`View Full Details for ${student.name}`}
+                          onClick={() => setViewingStudent(student)}
+                          style={{ color: 'var(--primary)' }}
+                        >
+                          <Eye size={16} />
+                        </button>
 
-                      {/* ACTIONS FOR ACTIVE RESIDENTS */}
-                      {residentTab === 'active' && (
-                        <>
-                          {Boolean(student.feeStatus === 'Pending' || ((student.pendingMonthsCount ?? 0) > 0)) && (
-                            <button 
-                              className="icon-btn-small" 
-                              title={`Send Telugu Fee Reminder to ${student.name}'s parent`}
-                              onClick={() => handleSendIndividualReminder(student)}
-                              style={{ color: 'var(--primary)' }}
+                        {/* ACTIONS FOR ACTIVE RESIDENTS */}
+                        {residentTab === 'active' && (
+                          <>
+                            {Boolean(student.feeStatus === 'Pending' || ((student.pendingMonthsCount ?? 0) > 0)) && (
+                              <button
+                                className="icon-btn-small"
+                                title={`Send Telugu Fee Reminder to ${student.name}'s parent`}
+                                onClick={() => handleSendIndividualReminder(student)}
+                                style={{ color: 'var(--primary)' }}
+                              >
+                                <Send size={15} />
+                              </button>
+                            )}
+                            <button className="icon-btn-small" title="Edit" onClick={() => { setEditingStudent(student); setShowForm(true); }}><Edit2 size={16} /></button>
+                            <button
+                              className="icon-btn-small delete"
+                              title={`Remove / Vacate ${student.name} from Hostel`}
+                              onClick={() => handleVacateStudent(student)}
+                              style={{ color: '#ef4444' }}
                             >
-                              <Send size={15} />
+                              <UserMinus size={16} />
                             </button>
-                          )}
-                          <button className="icon-btn-small" title="Edit" onClick={() => { setEditingStudent(student); setShowForm(true); }}><Edit2 size={16} /></button>
-                          <button 
-                            className="icon-btn-small delete" 
-                            title={`Remove / Vacate ${student.name} from Hostel`} 
-                            onClick={() => handleVacateStudent(student)}
-                            style={{ color: '#ef4444' }}
-                          >
-                            <UserMinus size={16} />
-                          </button>
-                        </>
-                      )}
+                          </>
+                        )}
 
-                      {/* ACTIONS FOR VACATED RESIDENTS */}
-                      {residentTab === 'vacated' && (
-                        <>
-                          <button
-                            className="icon-btn-small"
-                            title={`Download Checkout Settlement PDF for ${student.name}`}
-                            onClick={() => handleDownloadSettlementPdf(student)}
-                            style={{ color: '#38bdf8' }}
-                          >
-                            <Download size={15} />
-                          </button>
-                          <button 
-                            className="icon-btn-small" 
-                            title={`Re-admit ${student.name} to Active Residents`} 
-                            onClick={() => handleReadmitStudent(student)}
-                            style={{ color: '#4ade80' }}
-                          >
-                            <RotateCcw size={16} />
-                          </button>
-                          <button 
-                            className="icon-btn-small delete" 
-                            title={`Deactivate ${student.name} (records preserved in DB)`} 
-                            onClick={() => handleDeactivateStudent(student)}
-                            style={{ color: '#ef4444' }}
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                        {/* ACTIONS FOR VACATED RESIDENTS */}
+                        {residentTab === 'vacated' && (
+                          <>
+                            <button
+                              className="icon-btn-small"
+                              title={`Download Checkout Settlement PDF for ${student.name}`}
+                              onClick={() => handleDownloadSettlementPdf(student)}
+                              style={{ color: '#38bdf8' }}
+                            >
+                              <Download size={15} />
+                            </button>
+                            <button
+                              className="icon-btn-small"
+                              title={`Re-admit ${student.name} to Active Residents`}
+                              onClick={() => handleReadmitStudent(student)}
+                              style={{ color: '#4ade80' }}
+                            >
+                              <RotateCcw size={16} />
+                            </button>
+                            <button
+                              className="icon-btn-small delete"
+                              title={`Deactivate ${student.name} (records preserved in DB)`}
+                              onClick={() => handleDeactivateStudent(student)}
+                              style={{ color: '#ef4444' }}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {/* Dedicated Mobile Resident Card Architecture */}
@@ -2839,15 +2938,17 @@ export default function Students() {
 
       {/* Modals */}
       {viewingStudent && (
-        <StudentDetailCard 
-          student={viewingStudent} 
-          selectedMonth={selectedMonth} 
+        <StudentDetailCard
+          key={viewingStudent.dbId || viewingStudent.id}
+          student={viewingStudent}
+          selectedMonth={selectedMonth}
           isMobile={isMobile}
-          onClose={() => setViewingStudent(null)} 
-          onRefresh={() => { fetchStudents(); setViewingStudent(null); }} 
+          onClose={() => setViewingStudent(null)}
+          onRefresh={() => { fetchStudents(); setViewingStudent(null); }}
           onSendReminder={handleSendIndividualReminder}
           onPreviewDoc={(url) => setPreviewDocUrl(url)}
           onCheckout={(s) => { setViewingStudent(null); setVacatingStudent(s); }}
+          onEdit={(s) => { setViewingStudent(null); setEditingStudent(s); setShowForm(true); }}
         />
       )}
       {vacatingStudent && (
@@ -2858,11 +2959,11 @@ export default function Students() {
         />
       )}
       {showForm && (
-        <AdmissionForm 
-          student={editingStudent} 
+        <AdmissionForm
+          student={editingStudent}
           isMobile={isMobile}
-          onClose={() => { setShowForm(false); setEditingStudent(null); }} 
-          onSave={fetchStudents} 
+          onClose={() => { setShowForm(false); setEditingStudent(null); }}
+          onSave={fetchStudents}
           onPreviewDoc={(url) => setPreviewDocUrl(url)}
           onOpenRoomsPage={() => navigate('/rooms')}
         />
@@ -2895,40 +2996,7 @@ export default function Students() {
       )}
 
       {/* In-App Document Inspection Modal */}
-      {previewDocUrl && (
-        <Modal isOpen onClose={() => setPreviewDocUrl(null)} title="Document Inspector">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <div style={{ width: '100%', minHeight: 280, maxHeight: '70vh', overflowY: 'auto', background: 'rgba(0,0,0,0.4)', borderRadius: 14, padding: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', border: '1px solid var(--border-dim)' }}>
-              {previewDocUrl.toLowerCase().endsWith('.pdf') || previewDocUrl.startsWith('data:application/pdf') ? (
-                <iframe
-                  src={previewDocUrl}
-                  title="Document Preview"
-                  style={{ width: '100%', height: '65vh', border: 'none', borderRadius: 8, background: '#fff' }}
-                />
-              ) : (
-                <img
-                  src={previewDocUrl}
-                  alt="Document Attachment Preview"
-                  style={{ maxWidth: '100%', maxHeight: '65vh', objectFit: 'contain', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.5)' }}
-                />
-              )}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <a
-                href={previewDocUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ fontSize: '0.8rem', color: 'var(--primary)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 600 }}
-              >
-                <ExternalLink size={14} /> Open in new tab
-              </a>
-              <button className="primary-btn" onClick={() => setPreviewDocUrl(null)} style={{ padding: '6px 20px', fontSize: '0.85rem' }}>
-                Close
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
+      <DocumentPreviewModal url={previewDocUrl} onClose={() => setPreviewDocUrl(null)} />
 
       {/* Glassmorphism Confirmation Alert Modal */}
       {confirmState && (
