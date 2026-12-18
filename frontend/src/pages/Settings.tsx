@@ -120,6 +120,7 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
   const isMobile = useIsMobile();
   const [form, setForm] = useState(settings);
   const [saving, setSaving] = useState(false);
+  const [togglingCron, setTogglingCron] = useState(false);
 
   // Fee Effective Schedule States
   const [showEffectiveModal, setShowEffectiveModal] = useState(false);
@@ -251,7 +252,90 @@ function FeeTab({ settings, onSave }: { settings: any; onSave: (s: any) => void 
       </SectionCard>
 
       <SectionCard title="Automated Student Cron & Manual Parent Reminders" icon={Clock}>
-        <div className="settings-grid" style={{ alignItems: 'end', marginBottom: '0.85rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+            flexWrap: 'wrap',
+            padding: '0.9rem 1rem',
+            marginBottom: '1rem',
+            borderRadius: 12,
+            border: `1px solid ${form.dailyCronEnabled !== false ? 'rgba(34,197,94,0.3)' : 'var(--border-dim)'}`,
+            background: form.dailyCronEnabled !== false ? 'rgba(34,197,94,0.06)' : 'var(--surface-3)'
+          }}
+        >
+          <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-main)' }}>
+                Daily Email Cron
+              </span>
+              <span
+                style={{
+                  fontSize: '0.68rem',
+                  fontWeight: 800,
+                  padding: '2px 8px',
+                  borderRadius: 20,
+                  background: form.dailyCronEnabled !== false ? 'rgba(34,197,94,0.15)' : 'rgba(234,179,8,0.15)',
+                  color: form.dailyCronEnabled !== false ? 'var(--success)' : 'var(--warning)',
+                  border: `1px solid ${form.dailyCronEnabled !== false ? 'rgba(34,197,94,0.3)' : 'rgba(234,179,8,0.3)'}`
+                }}
+              >
+                {form.dailyCronEnabled !== false ? `ON · ${form.reminderTime || '19:00'} IST` : 'OFF · Paused'}
+              </span>
+            </div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}>
+              {form.dailyCronEnabled !== false
+                ? 'Automatically sends daily overdue emails to students and the due list to the owner.'
+                : 'Automated daily emails are paused. Manual Remind buttons still work.'}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={togglingCron}
+            aria-pressed={form.dailyCronEnabled !== false}
+            onClick={async () => {
+              const nextEnabled = form.dailyCronEnabled === false;
+              setTogglingCron(true);
+              f('dailyCronEnabled', nextEnabled);
+              try {
+                await onSave({ dailyCronEnabled: nextEnabled });
+              } finally {
+                setTogglingCron(false);
+              }
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '8px 14px',
+              borderRadius: 999,
+              border: '1px solid',
+              borderColor: form.dailyCronEnabled !== false ? 'rgba(34,197,94,0.45)' : 'var(--border-light)',
+              background: form.dailyCronEnabled !== false ? 'var(--success)' : 'var(--surface-2)',
+              color: form.dailyCronEnabled !== false ? '#ffffff' : 'var(--text-muted)',
+              fontWeight: 700,
+              fontSize: '0.8rem',
+              cursor: togglingCron ? 'wait' : 'pointer',
+              transition: 'all 0.2s',
+              flexShrink: 0
+            }}
+          >
+            <span
+              style={{
+                width: 10,
+                height: 10,
+                borderRadius: '50%',
+                background: form.dailyCronEnabled !== false ? '#ffffff' : 'var(--text-muted)',
+                opacity: form.dailyCronEnabled !== false ? 1 : 0.6
+              }}
+            />
+            {togglingCron ? 'Updating…' : form.dailyCronEnabled !== false ? 'Cron ON (Turn Off)' : 'Cron OFF (Turn On)'}
+          </button>
+        </div>
+
+        <div className="settings-grid" style={{ alignItems: 'end', marginBottom: '0.85rem', opacity: form.dailyCronEnabled !== false ? 1 : 0.6 }}>
           <SettingField label="Daily Student & Owner Due-List Cron Time (IST)" icon={Clock}>
             <input
               className="custom-input"

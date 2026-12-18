@@ -476,9 +476,14 @@ export async function executeScheduledStudentCronDispatch(): Promise<{
   studentEmailsSent: number;
   ownerEmailSent: boolean;
 }> {
+  const settings = readSettings();
+  if (settings.dailyCronEnabled === false) {
+    console.log('[Cron Fee Reminder]: Skipped automated dispatch because Daily Email Cron is turned OFF.');
+    return { totalPendingCount: 0, studentEmailsSent: 0, ownerEmailSent: false };
+  }
+
   const currentMonthStr = toMonthString(new Date());
   const currentMonthName = formatMonthLabel(currentMonthStr);
-  const settings = readSettings();
   const hostelName = settings.hostelName || 'VMR Hostel';
   const standardFee = settings.monthlyFee || 5500;
 
@@ -573,12 +578,16 @@ function timeToCronExpr(timeStr: string): string {
   return `${Number(match[2])} ${Number(match[1])} * * *`;
 }
 
-function scheduleCronJob(cronExpr: string) {
-  const timezone = process.env.REMINDER_TIMEZONE || 'Asia/Kolkata';
+function stopCronJob() {
   if (activeCronTask) {
     activeCronTask.stop();
     activeCronTask = null;
   }
+}
+
+function scheduleCronJob(cronExpr: string) {
+  const timezone = process.env.REMINDER_TIMEZONE || 'Asia/Kolkata';
+  stopCronJob();
   if (!cron.validate(cronExpr)) {
     console.warn(`[Fee Reminder Cron]: Invalid cron expression "${cronExpr}", falling back to "0 19 * * *".`);
     cronExpr = '0 19 * * *';
@@ -603,13 +612,40 @@ function scheduleCronJob(cronExpr: string) {
  */
 export function getReminderScheduleSettings() {
   const settings = readSettings();
+  const dailyCronEnabled = settings.dailyCronEnabled !== false;
   return {
     mode: 'student-cron-parent-manual',
     reminderTime: settings.reminderTime || currentScheduledTime,
     cronExpr: activeCronExpr,
     timezone: process.env.REMINDER_TIMEZONE || 'Asia/Kolkata',
-    active: Boolean(activeCronTask)
+    dailyCronEnabled,
+    active: dailyCronEnabled && Boolean(activeCronTask)
   };
+}
+
+function resolveCronExprForSettings(configuredTime: string): string {
+  const envCron = process.env.REMINDER_CRON_SCHEDULE?.trim();
+  return configuredTime !== '19:00'
+    ? timeToCronExpr(configuredTime)
+    : envCron && cron.validate(envCron)
+      ? envCron
+      : timeToCronExpr(configuredTime);
+}
+
+export async function setReminderCronEnabled(enabled: boolean, timeStr?: string) {
+  const settings = readSettings();
+  const targetTime = timeStr && /^([0-1]?[0-9]|2[0-3]):([0-5][0-9])$/.test(timeStr)
+    ? timeStr
+    : settings.reminderTime || currentScheduledTime;
+  currentScheduledTime = targetTime;
+  await saveSettings(prisma, { dailyCronEnabled: enabled, reminderTime: targetTime });
+  if (!enabled) {
+    stopCronJob();
+    console.log('[Fee Reminder Cron]: Daily email cron turned OFF by admin.');
+  } else {
+    scheduleCronJob(resolveCronExprForSettings(targetTime));
+  }
+  return getReminderScheduleSettings();
 }
 
 export async function updateReminderScheduleTime(timeStr: string) {
@@ -618,8 +654,14 @@ export async function updateReminderScheduleTime(timeStr: string) {
     throw new Error('Invalid time format. Expected HH:MM (24-hour format)');
   }
   currentScheduledTime = timeStr;
-  await saveSettings(prisma, { reminderTime: timeStr });
-  scheduleCronJob(timeToCronExpr(timeStr));
+  const updated = await saveSettings(prisma, { reminderTime: timeStr });
+  if (updated.dailyCronEnabled !== false) {
+    scheduleCronJob(timeToCronExpr(timeStr));
+  } else {
+    stopCronJob();
+    activeCronExpr = timeToCronExpr(timeStr);
+    console.log(`[Fee Reminder Cron]: Updated time to ${timeStr} while Daily Email Cron remains OFF.`);
+  }
   return getReminderScheduleSettings();
 }
 
@@ -627,12 +669,12 @@ export async function initReminderScheduler() {
   const settings = readSettings();
   const configuredTime = settings.reminderTime || '19:00';
   currentScheduledTime = configuredTime;
-  const envCron = process.env.REMINDER_CRON_SCHEDULE?.trim();
-  const cronExpr =
-    configuredTime !== '19:00'
-      ? timeToCronExpr(configuredTime)
-      : envCron && cron.validate(envCron)
-        ? envCron
-        : timeToCronExpr(configuredTime);
+  const cronExpr = resolveCronExprForSettings(configuredTime);
+  activeCronExpr = cronExpr;
+  if (settings.dailyCronEnabled === false) {
+    stopCronJob();
+    console.log('[Fee Reminder Cron]: Initialized in OFF (paused) state per admin settings.');
+    return;
+  }
   scheduleCronJob(cronExpr);
 }

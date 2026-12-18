@@ -24,6 +24,7 @@ import {
   getStudentReminderPreview,
   generateStudentTeluguVoiceNote,
   getReminderScheduleSettings,
+  setReminderCronEnabled,
   updateReminderScheduleTime
 } from './services/reminderScheduler';
 import { calculateStudentDueStatus, getStudentMonthFeeStatus, computeStudentBillingLedger, computeStudentFeePeriods, getMonthlyFeeForMonth, resolveInitialLedgerSnapshot, getOrdinal, formatMonthLabel, getCycleForMonth, toMonthString, addMonths } from './services/billingHelper';
@@ -496,7 +497,12 @@ app.put('/api/settings', async (req, res) => {
     const body = { ...req.body };
     delete body.adminPassword;
     const updated = await saveSettings(prisma, body);
-    if (typeof body.reminderTime === 'string' && /^([0-1]?[0-9]|2[0-3]):([0-5][0-9])$/.test(body.reminderTime)) {
+    if (typeof body.dailyCronEnabled === 'boolean') {
+      await setReminderCronEnabled(
+        body.dailyCronEnabled,
+        typeof body.reminderTime === 'string' ? body.reminderTime : undefined
+      );
+    } else if (typeof body.reminderTime === 'string' && /^([0-1]?[0-9]|2[0-3]):([0-5][0-9])$/.test(body.reminderTime)) {
       await updateReminderScheduleTime(body.reminderTime);
     }
     const safe = { ...updated };
@@ -3360,9 +3366,13 @@ app.get('/api/reminders/settings', (req, res) => {
 
 app.post('/api/reminders/settings', async (req, res) => {
   try {
-    const { reminderTime } = req.body;
+    const { reminderTime, dailyCronEnabled } = req.body;
+    if (typeof dailyCronEnabled === 'boolean') {
+      const updated = await setReminderCronEnabled(dailyCronEnabled, typeof reminderTime === 'string' ? reminderTime : undefined);
+      return res.json({ success: true, settings: updated });
+    }
     if (!reminderTime) {
-      return res.status(400).json({ success: false, error: 'reminderTime (HH:MM) is required' });
+      return res.status(400).json({ success: false, error: 'reminderTime (HH:MM) or dailyCronEnabled is required' });
     }
     const newSettings = await updateReminderScheduleTime(reminderTime);
     res.json({ success: true, settings: newSettings });

@@ -17,6 +17,7 @@ export interface AppSettingsData {
   lateFinePerDay: number;
   dueDateDay: number;
   reminderTime: string;
+  dailyCronEnabled: boolean;
 }
 
 const DEFAULT_SETTINGS: AppSettingsData = {
@@ -35,7 +36,8 @@ const DEFAULT_SETTINGS: AppSettingsData = {
   securityDeposit: 5000,
   lateFinePerDay: 50,
   dueDateDay: 10,
-  reminderTime: '19:00'
+  reminderTime: '19:00',
+  dailyCronEnabled: true
 };
 
 let _settingsCache: AppSettingsData | null = null;
@@ -68,7 +70,8 @@ export async function initSettings(prisma: PrismaClient): Promise<AppSettingsDat
           securityDeposit: Number(fallback.securityDeposit) || DEFAULT_SETTINGS.securityDeposit,
           lateFinePerDay: Number(fallback.lateFinePerDay) || DEFAULT_SETTINGS.lateFinePerDay,
           dueDateDay: Number(fallback.dueDateDay) || DEFAULT_SETTINGS.dueDateDay,
-          reminderTime: fallback.reminderTime || DEFAULT_SETTINGS.reminderTime
+          reminderTime: fallback.reminderTime || DEFAULT_SETTINGS.reminderTime,
+          dailyCronEnabled: fallback.dailyCronEnabled !== false
         } as any
       });
       console.log('[SettingsService] Settings successfully seeded into PostgreSQL DB:', {
@@ -93,7 +96,8 @@ export async function initSettings(prisma: PrismaClient): Promise<AppSettingsDat
       securityDeposit: Number(row.securityDeposit),
       lateFinePerDay: Number(row.lateFinePerDay),
       dueDateDay: Number(row.dueDateDay),
-      reminderTime: row.reminderTime
+      reminderTime: row.reminderTime,
+      dailyCronEnabled: (row as any).dailyCronEnabled !== false
     };
 
     return _settingsCache;
@@ -150,6 +154,10 @@ export async function saveSettings(prisma: PrismaClient, incoming: Partial<AppSe
     feeEffectiveMonth = incoming.feeEffectiveMonth || current.feeEffectiveMonth || '2026-05';
   }
 
+  const dailyCronEnabled = typeof incoming.dailyCronEnabled === 'boolean'
+    ? incoming.dailyCronEnabled
+    : current.dailyCronEnabled !== false;
+
   // Construct feeSchedule ensuring months prior to feeEffectiveMonth are locked at previousMonthlyFee, and effective month onwards uses monthlyFee
   const feeScheduleStr = JSON.stringify([
     { effectiveMonth: '2020-01', fee: previousMonthlyFee },
@@ -171,7 +179,8 @@ export async function saveSettings(prisma: PrismaClient, incoming: Partial<AppSe
     securityDeposit,
     lateFinePerDay,
     dueDateDay,
-    reminderTime: incoming.reminderTime !== undefined ? incoming.reminderTime : current.reminderTime
+    reminderTime: incoming.reminderTime !== undefined ? incoming.reminderTime : current.reminderTime,
+    dailyCronEnabled
   };
 
   if (incoming.adminPassword) {
@@ -206,7 +215,8 @@ export async function saveSettings(prisma: PrismaClient, incoming: Partial<AppSe
     securityDeposit: Number(saved.securityDeposit),
     lateFinePerDay: Number(saved.lateFinePerDay),
     dueDateDay: Number(saved.dueDateDay),
-    reminderTime: saved.reminderTime
+    reminderTime: saved.reminderTime,
+    dailyCronEnabled: (saved as any).dailyCronEnabled !== undefined ? Boolean((saved as any).dailyCronEnabled) : dailyCronEnabled
   };
 
   console.log('[SettingsService] Settings persisted to DB:', {
@@ -214,7 +224,8 @@ export async function saveSettings(prisma: PrismaClient, incoming: Partial<AppSe
     feeEffectiveMonth: _settingsCache.feeEffectiveMonth,
     previousMonthlyFee: _settingsCache.previousMonthlyFee,
     hostelName: _settingsCache.hostelName,
-    reminderTime: _settingsCache.reminderTime
+    reminderTime: _settingsCache.reminderTime,
+    dailyCronEnabled: _settingsCache.dailyCronEnabled
   });
 
   return _settingsCache;

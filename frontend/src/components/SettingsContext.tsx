@@ -14,6 +14,8 @@ export interface AppSettings {
   securityDeposit?: number;
   lateFinePerDay?: number;
   dueDateDay?: number;
+  reminderTime?: string;
+  dailyCronEnabled?: boolean;
   feeEffectiveMonth?: string;
   previousMonthlyFee?: number;
   feeSchedule?: string;

@@ -227,6 +227,7 @@ model Setting {
   lateFinePerDay     Float    @default(50)
   dueDateDay         Int      @default(10)
   reminderTime       String   @default("19:00")
+  dailyCronEnabled   Boolean  @default(true)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 }
